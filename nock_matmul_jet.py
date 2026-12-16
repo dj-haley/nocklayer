@@ -313,8 +313,10 @@ def _compute_q16_matmul_cpu(a: np.ndarray, b: np.ndarray, q_shift: int = 16) -> 
     b_i32 = np.asarray(b, dtype="<i4")
     a_u64 = a_i32.astype("<i8").view("<u8")
     b_u64 = b_i32.astype("<i8").view("<u8")
-    acc_i64 = (a_u64 @ b_u64).view("<i8")
-    shifted_i64 = acc_i64 >> np.int64(q_shift)
+    acc_u64 = a_u64 @ b_u64
+    if q_shift > 0:
+        acc_u64 = acc_u64 + np.uint64(1 << (q_shift - 1))
+    shifted_i64 = acc_u64.view("<i8") >> np.int64(q_shift)
     low_u32 = (shifted_i64.view("<u8") & np.uint64(0xFFFFFFFF)).astype("<u4")
     return low_u32.view("<i4").copy()
 

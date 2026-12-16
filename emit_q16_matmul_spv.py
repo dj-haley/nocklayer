@@ -140,6 +140,7 @@ class SpirvQ16MatmulEmitter:
         c_u32_0 = get_u32_const(0)
         c_u32_1 = get_u32_const(1)
         c_u32_2 = get_u32_const(2)
+        c_u32_half = get_u32_const(1 << (self.q_shift - 1)) if self.q_shift >= 1 else 0
         c_u32_shift = get_u32_const(self.q_shift) if 1 <= self.q_shift <= 31 else 0
         c_u32_inv_shift = get_u32_const(32 - self.q_shift) if 1 <= self.q_shift <= 31 else 0
 
@@ -210,6 +211,10 @@ class SpirvQ16MatmulEmitter:
 
         acc_lo_final = self.alloc_id()
         acc_hi_final = self.alloc_id()
+        rnd_pair = self.alloc_id() if self.q_shift >= 1 else 0
+        rnd_lo = self.alloc_id() if self.q_shift >= 1 else 0
+        rnd_carry = self.alloc_id() if self.q_shift >= 1 else 0
+        rnd_hi = self.alloc_id() if self.q_shift >= 1 else 0
         lo_part = self.alloc_id() if 1 <= self.q_shift <= 31 else 0
         hi_part = self.alloc_id() if 1 <= self.q_shift <= 31 else 0
         shifted_u32 = self.alloc_id() if 1 <= self.q_shift <= 31 else 0
@@ -377,19 +382,24 @@ class SpirvQ16MatmulEmitter:
         fn_body += _inst(OP_STORE, v_k_var, k_next)
         fn_body += _inst(OP_BRANCH, b_loop_hdr)
 
-        # Loop exit: C[row * N + col] = i32((acc_i64 >> q_shift) & 0xFFFFFFFF)
+        # Loop exit: C[row * N + col] = i32(((acc_i64 + half) >> q_shift) & 0xFFFFFFFF)
         fn_body += _inst(OP_LABEL, b_loop_exit)
         fn_body += _inst(OP_LOAD, t_u32, acc_lo_final, v_acc_lo_var)
         fn_body += _inst(OP_LOAD, t_u32, acc_hi_final, v_acc_hi_var)
         if self.q_shift == 0:
             fn_body += _inst(OP_BITCAST, t_i32, shifted, acc_lo_final)
-        elif self.q_shift == 32:
-            fn_body += _inst(OP_BITCAST, t_i32, shifted, acc_hi_final)
         else:
-            fn_body += _inst(OP_SHIFT_RIGHT_LOGICAL, t_u32, lo_part, acc_lo_final, c_u32_shift)
-            fn_body += _inst(OP_SHIFT_LEFT_LOGICAL, t_u32, hi_part, acc_hi_final, c_u32_inv_shift)
-            fn_body += _inst(OP_BITWISE_OR, t_u32, shifted_u32, lo_part, hi_part)
-            fn_body += _inst(OP_BITCAST, t_i32, shifted, shifted_u32)
+            fn_body += _inst(OP_I_ADD_CARRY, t_u32_pair, rnd_pair, acc_lo_final, c_u32_half)
+            fn_body += _inst(OP_COMPOSITE_EXTRACT, t_u32, rnd_lo, rnd_pair, 0)
+            fn_body += _inst(OP_COMPOSITE_EXTRACT, t_u32, rnd_carry, rnd_pair, 1)
+            fn_body += _inst(OP_I_ADD, t_u32, rnd_hi, acc_hi_final, rnd_carry)
+            if self.q_shift == 32:
+                fn_body += _inst(OP_BITCAST, t_i32, shifted, rnd_hi)
+            else:
+                fn_body += _inst(OP_SHIFT_RIGHT_LOGICAL, t_u32, lo_part, rnd_lo, c_u32_shift)
+                fn_body += _inst(OP_SHIFT_LEFT_LOGICAL, t_u32, hi_part, rnd_hi, c_u32_inv_shift)
+                fn_body += _inst(OP_BITWISE_OR, t_u32, shifted_u32, lo_part, hi_part)
+                fn_body += _inst(OP_BITCAST, t_i32, shifted, shifted_u32)
 
         fn_body += _inst(OP_I_MUL, t_u32, row_mul_n, row, n_dim)
         fn_body += _inst(OP_I_ADD, t_u32, c_idx, row_mul_n, col)

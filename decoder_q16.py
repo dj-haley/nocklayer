@@ -44,8 +44,9 @@ def q16_matmul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
             acc = 0
             for k in range(k_dim):
                 acc = _wrap_i64(acc + int(a_i32[i, k]) * int(b_i32[k, j]))
-            # Arithmetic shift right by 16 brings Q32.32 sum back to Q16.16, wrapped to <i4
-            shifted = (acc >> Q_SHIFT) & 0xFFFFFFFF
+            # Round-half-up shift right by 16 brings Q32.32 sum back to Q16.16, wrapped to <i4
+            acc_rnd = _wrap_i64(acc + (1 << (Q_SHIFT - 1)))
+            shifted = (acc_rnd >> Q_SHIFT) & 0xFFFFFFFF
             out[i, j] = np.uint32(shifted).view("<i4")
     return out
 
@@ -90,7 +91,8 @@ def causal_self_attention(
                 dot = 0
                 for d in range(d_model):
                     dot = _wrap_i64(dot + int(q[i, d]) * int(k[j, d]))
-                shifted = (dot >> Q_SHIFT) & 0xFFFFFFFF
+                dot_rnd = _wrap_i64(dot + (1 << (Q_SHIFT - 1)))
+                shifted = (dot_rnd >> Q_SHIFT) & 0xFFFFFFFF
                 scores[i, j] = np.uint32(shifted).view("<i4")
 
     # Simple deterministic non-negative weights via shifted ReLU + row sum

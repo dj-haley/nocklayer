@@ -14,10 +14,13 @@ from nock_matmul_jet import (
 from vk_matmul_runner import enumerate_gpus
 
 Q_ONE = 1 << 16
+Q16_MIN = -0x80000000
+Q16_MAX = 0x7FFFFFFF
 
 
 def to_q16_atom(values: list[list[float]]) -> int:
-    mat = np.round(np.asarray(values, dtype=np.float64) * Q_ONE).astype("<i4")
+    scaled = np.round(np.asarray(values, dtype=np.float64) * Q_ONE)
+    mat = np.clip(scaled, Q16_MIN, Q16_MAX).astype(np.int64).astype("<i4")
     return int.from_bytes(mat.tobytes(), "little", signed=False)
 
 
@@ -42,6 +45,8 @@ def expected_q16_bytes(m: int, k: int, n: int, a_atom: int, b_atom: int, q_shift
             acc = 0
             for p in range(k):
                 acc = wrap_i64(acc + int(a_mat[i, p]) * int(b_mat[p, j]))
+            if q_shift > 0:
+                acc = wrap_i64(acc + (1 << (q_shift - 1)))
             shifted = (acc >> q_shift) & 0xFFFFFFFF
             out[i, j] = np.uint32(shifted).view("<i4")
     return out.tobytes()
@@ -129,11 +134,21 @@ def main() -> None:
         [-64 * Q_ONE, -0x80000000, 0x7FFFFFFF],
     ])
 
+    a5 = raw_i32_to_atom([
+        [1, 1],
+        [0x8000, -0x8000],
+    ])
+    b5 = raw_i32_to_atom([
+        [0x7FFF, -1],
+        [1, 1],
+    ])
+
     cases = [
         ("2x2x2 signed Q16.16", 2, 2, 2, a1, b1),
         ("4x3x5 fractional + non-8-aligned", 4, 3, 5, a2, b2),
         ("3x4x3 Q32.32 >2^32 intermediate shifted to Q16.16", 3, 4, 3, a3, b3),
         ("3x3x3 post-shift int32 wrap + INT32_MIN/MAX extremes", 3, 3, 3, a4, b4),
+        ("2x2x2 round-half-up (+0x8000) tie boundaries", 2, 2, 2, a5, b5),
     ]
 
     targets: list[tuple[str, int | None]] = [("CPU (Q16.16 ref)", None)] + [

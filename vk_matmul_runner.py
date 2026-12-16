@@ -440,6 +440,8 @@ class VulkanMatmulContext:
         k2, n = b_i32.shape
         if k != k2:
             raise ValueError(f"Inner dimensions mismatch: A is ({m}, {k}), B is ({k2}, {n})")
+        if m == 0 or n == 0 or k == 0:
+            return np.zeros((m, n), dtype="<i4")
 
         a_bytes = a_i32.tobytes()
         b_bytes = b_i32.tobytes()

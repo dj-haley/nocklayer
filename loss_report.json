@@ -1,0 +1,629 @@
+{
+  "seed": 2026,
+  "detected_gpus": [
+    {
+      "index": 0,
+      "name": "Apple A18 Pro",
+      "device_type": 1,
+      "api_version": 4202853
+    }
+  ],
+  "all_gpu_parity": true,
+  "records": [
+    {
+      "group": "matmul",
+      "case": "std 16x16x16 N(0, 0.25)",
+      "shape": "16x16x16",
+      "cpu_sha256": "eaf73ad9cc5274988d2b931d1df1f1991ed3182ef08c68566f1299c927f57805",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "eaf73ad9cc5274988d2b931d1df1f1991ed3182ef08c68566f1299c927f57805"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 256,
+        "mse": 1.9345688901401133e-11,
+        "mae": 3.7734607758466154e-06,
+        "max_abs_err": 7.627299055457115e-06,
+        "max_rel_err": 0.00750176504205931,
+        "max_ulp_err": 0.4998626708984375,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "matmul",
+      "case": "std 64x64x64 N(0, 0.25)",
+      "shape": "64x64x64",
+      "cpu_sha256": "fe975a2128f7c2a86b327f6968864aeb2a7a3ff899f2fab0af1e72a62ddc0c60",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "fe975a2128f7c2a86b327f6968864aeb2a7a3ff899f2fab0af1e72a62ddc0c60"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 4096,
+        "mse": 1.9635976639002658e-11,
+        "mae": 3.840190231585439e-06,
+        "max_abs_err": 7.628230378031731e-06,
+        "max_rel_err": 0.014078250936380723,
+        "max_ulp_err": 0.4999237060546875,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "matmul",
+      "case": "transformer proj 32x128x64 N(0, 0.15)",
+      "shape": "32x128x64",
+      "cpu_sha256": "5f7cf80f658ca9e6f016df66c9325a38bd19d2b018691f329372656dc84718b5",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "5f7cf80f658ca9e6f016df66c9325a38bd19d2b018691f329372656dc84718b5"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 2048,
+        "mse": 1.8721379158829343e-11,
+        "mae": 3.7432414501381572e-06,
+        "max_abs_err": 7.6284632086753845e-06,
+        "max_rel_err": 0.025410388070862714,
+        "max_ulp_err": 0.49993896484375,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "matmul",
+      "case": "tight/small 32x32x32 N(0, 1e-3)",
+      "shape": "32x32x32",
+      "cpu_sha256": "cfc695eb64fca6c1e782c00bdc9de217d4b96709447087988c050b7f1740b841",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "cfc695eb64fca6c1e782c00bdc9de217d4b96709447087988c050b7f1740b841"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 1024,
+        "mse": 1.7086612204908223e-11,
+        "mae": 3.5420555377640994e-06,
+        "max_abs_err": 7.606577128171921e-06,
+        "max_rel_err": 1.0,
+        "max_ulp_err": 0.498504638671875,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "matmul",
+      "case": "large range 16x64x16 U[-15, 15]",
+      "shape": "16x64x16",
+      "cpu_sha256": "3675980725d5754e3b8494b0c91bbb849f984bd2a9d244294e7e4564d3fc2018",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "3675980725d5754e3b8494b0c91bbb849f984bd2a9d244294e7e4564d3fc2018"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 256,
+        "mse": 2.005576141719672e-11,
+        "mae": 3.926737008441705e-06,
+        "max_abs_err": 7.566530257463455e-06,
+        "max_rel_err": 8.621597788496332e-06,
+        "max_ulp_err": 0.495880126953125,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "matmul",
+      "case": "wrap-stress 8x32x8 U[-120, 120]",
+      "shape": "8x32x8",
+      "cpu_sha256": "1b77b27a1fd3827471fdc333167b96f05d9e36fc205f598c30dd0ebd94bcecbd",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "1b77b27a1fd3827471fdc333167b96f05d9e36fc205f598c30dd0ebd94bcecbd"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 64,
+        "mse": 939524095.967876,
+        "mae": 14336.000003149627,
+        "max_abs_err": 65536.000006421,
+        "max_rel_err": 1.9796848009693975,
+        "max_ulp_err": 4294967296.420807,
+        "wrap_overflow_count": 14,
+        "near_sat_count": 5
+      }
+    },
+    {
+      "group": "softmax",
+      "case": "std 16x16 N(0, 1.0)",
+      "shape": "16x16",
+      "cpu_sha256": "4e7e451efd148b4298e5de963724a9051271c6456ca6e14bab2e10e598dd06d0",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "4e7e451efd148b4298e5de963724a9051271c6456ca6e14bab2e10e598dd06d0"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 256,
+        "mse": 1.9478807212678766e-11,
+        "mae": 3.772847759491002e-06,
+        "max_abs_err": 8.905720696117392e-06,
+        "max_rel_err": 0.0037934553575120064,
+        "max_ulp_err": 0.5836453115407494,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": 2.868826733410429e-06,
+        "kl_max": 3.0532412707175914e-05,
+        "zero_underflow_count": 0,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 2.0
+      }
+    },
+    {
+      "group": "softmax",
+      "case": "std 32x64 N(0, 1.5)",
+      "shape": "32x64",
+      "cpu_sha256": "cc8b8873f079c5d3269eaa02b1d3443e94b7cdd8b05ddbf9ad1fcdd633f15fe4",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "cc8b8873f079c5d3269eaa02b1d3443e94b7cdd8b05ddbf9ad1fcdd633f15fe4"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 2048,
+        "mse": 1.9454327784816465e-11,
+        "mae": 3.823474833164251e-06,
+        "max_abs_err": 8.211038677152782e-06,
+        "max_rel_err": 0.2894047022833782,
+        "max_ulp_err": 0.5381186307458847,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": 5.194620593688317e-06,
+        "kl_max": 4.624488525246728e-05,
+        "zero_underflow_count": 0,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 3.0
+      }
+    },
+    {
+      "group": "softmax",
+      "case": "std 16x128 N(0, 2.0)",
+      "shape": "16x128",
+      "cpu_sha256": "3563e2aacb31567f5851659685b8599c32972cb1fe564b27412fb912375c3904",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "3563e2aacb31567f5851659685b8599c32972cb1fe564b27412fb912375c3904"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 2048,
+        "mse": 1.9501600502775518e-11,
+        "mae": 3.801928984550296e-06,
+        "max_abs_err": 7.807749101716721e-06,
+        "max_rel_err": 1.0,
+        "max_ulp_err": 0.511688645130107,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": 3.604439404480619e-05,
+        "kl_max": 0.0001676244296132977,
+        "zero_underflow_count": 6,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 7.0
+      }
+    },
+    {
+      "group": "softmax",
+      "case": "wide rows 4x512 N(0, 1.0)",
+      "shape": "4x512",
+      "cpu_sha256": "fe6abbbdbd55b10625bc316d2b29afb53a86381cd38433dcbac93cdbb15ae69f",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "fe6abbbdbd55b10625bc316d2b29afb53a86381cd38433dcbac93cdbb15ae69f"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 2048,
+        "mse": 1.8906963431413493e-11,
+        "mae": 3.7335503233969167e-06,
+        "max_abs_err": 7.615289802111007e-06,
+        "max_rel_err": 0.28234215909993843,
+        "max_ulp_err": 0.49907563247114695,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": -5.0209453615877824e-05,
+        "kl_max": 6.762111389607223e-05,
+        "zero_underflow_count": 0,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 7.0
+      }
+    },
+    {
+      "group": "softmax",
+      "case": "tight/small 16x32 U[-1e-3, 1e-3]",
+      "shape": "16x32",
+      "cpu_sha256": "1d24b82c1f755daa6296ec3cba735f658a123acd5d6fd1c8c800dd55a533fccf",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "1d24b82c1f755daa6296ec3cba735f658a123acd5d6fd1c8c800dd55a533fccf"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 512,
+        "mse": 1.892295841956085e-11,
+        "mae": 3.742653866892731e-06,
+        "max_abs_err": 7.742812451028147e-06,
+        "max_rel_err": 0.00024795250418315677,
+        "max_ulp_err": 0.5074329567905806,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": 3.824385769806042e-06,
+        "kl_max": 4.5787018757106586e-05,
+        "zero_underflow_count": 0,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 3.0
+      }
+    },
+    {
+      "group": "softmax",
+      "case": "large range 16x64 U[-20, 20]",
+      "shape": "16x64",
+      "cpu_sha256": "257f65c42a5efa955e826511e6e1c30a32a099e2228781169a9615d8b6099bad",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "257f65c42a5efa955e826511e6e1c30a32a099e2228781169a9615d8b6099bad"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 1024,
+        "mse": 7.650618715037007e-12,
+        "mae": 1.481326036961793e-06,
+        "max_abs_err": 8.480269019117692e-06,
+        "max_rel_err": 1.0,
+        "max_ulp_err": 0.5557629104368971,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": 0.00029066205110811775,
+        "kl_max": 0.0006470422985526762,
+        "zero_underflow_count": 706,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 3.0
+      }
+    },
+    {
+      "group": "softmax",
+      "case": "extreme range 8x64 U[-100, 100]",
+      "shape": "8x64",
+      "cpu_sha256": "6a53552dccd1651c1e4d7d6fa9b9c98def91ec3011165fe820353ff9966243b7",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "6a53552dccd1651c1e4d7d6fa9b9c98def91ec3011165fe820353ff9966243b7"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 512,
+        "mse": 2.071784009070482e-12,
+        "mae": 3.9721258701038283e-07,
+        "max_abs_err": 7.543392595163673e-06,
+        "max_rel_err": 1.0,
+        "max_ulp_err": 0.4943637771166465,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": 6.474196077404295e-05,
+        "kl_max": 0.00015288323542502654,
+        "zero_underflow_count": 467,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 2.0
+      }
+    },
+    {
+      "group": "rmsnorm",
+      "case": "std 16x64 no gamma N(0, 1.0)",
+      "shape": "16x64",
+      "cpu_sha256": "c4766da775947688250399fa2c32895bbe227ef8e62447c7376d23532f6ff20d",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "c4766da775947688250399fa2c32895bbe227ef8e62447c7376d23532f6ff20d"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 1024,
+        "mse": 1.9439277320858606e-11,
+        "mae": 3.8181219478461664e-06,
+        "max_abs_err": 7.618792917885031e-06,
+        "max_rel_err": 0.0016687585387110506,
+        "max_ulp_err": 0.4993052126665134,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "rmsnorm",
+      "case": "std 32x128 affine gamma N(0, 1.0)",
+      "shape": "32x128",
+      "cpu_sha256": "8b39a2e49b954a810668d44f9b6c4a6b4cfb34e45e0e0857a936f8278fbf0c33",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "8b39a2e49b954a810668d44f9b6c4a6b4cfb34e45e0e0857a936f8278fbf0c33"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 4096,
+        "mse": 1.910762998390113e-11,
+        "mae": 3.7793077430119366e-06,
+        "max_abs_err": 7.626476194788623e-06,
+        "max_rel_err": 0.0025976041425870024,
+        "max_ulp_err": 0.4998087439016672,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "rmsnorm",
+      "case": "wide rows 4x512 affine gamma",
+      "shape": "4x512",
+      "cpu_sha256": "b1402293f64f65ee0735c92afa879b562fda01fd328165e5f75216c1676fe8ec",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "b1402293f64f65ee0735c92afa879b562fda01fd328165e5f75216c1676fe8ec"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 2048,
+        "mse": 1.9140822170687725e-11,
+        "mae": 3.789484392198496e-06,
+        "max_abs_err": 7.629075581383482e-06,
+        "max_rel_err": 0.035688001522991175,
+        "max_ulp_err": 0.4999790973015479,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "rmsnorm",
+      "case": "tight/small 16x32 U[-1e-3, 1e-3]",
+      "shape": "16x32",
+      "cpu_sha256": "7a39e1ba1b6c1ced30add77abdb4fa7d617a49429d366b644740e3724cb436d3",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "7a39e1ba1b6c1ced30add77abdb4fa7d617a49429d366b644740e3724cb436d3"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 512,
+        "mse": 1.340539365427558e-08,
+        "mae": 8.579046257327088e-05,
+        "max_abs_err": 0.000382718968808593,
+        "max_rel_err": 0.00023905843425522187,
+        "max_ulp_err": 25.081870339839952,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "rmsnorm",
+      "case": "large range 16x64 U[-500, 500]",
+      "shape": "16x64",
+      "cpu_sha256": "72f030f870152dc2146c73a5b362dc02c86e6c779c474cbd9647c59ce5e6a3bb",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "72f030f870152dc2146c73a5b362dc02c86e6c779c474cbd9647c59ce5e6a3bb"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 1024,
+        "mse": 1.7617712586858146e-11,
+        "mae": 3.6106063104143533e-06,
+        "max_abs_err": 7.617520730640592e-06,
+        "max_rel_err": 0.005956584909015144,
+        "max_ulp_err": 0.49922183860326186,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "rmsnorm",
+      "case": "extreme range 8x64 U[-10000, 10000]",
+      "shape": "8x64",
+      "cpu_sha256": "1c1e2924ee0ff76163b1b066a562e001a90734c5342fc43906c103889e4d4655",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "1c1e2924ee0ff76163b1b066a562e001a90734c5342fc43906c103889e4d4655"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 512,
+        "mse": 1.8050279417187806e-11,
+        "mae": 3.655432164856052e-06,
+        "max_abs_err": 7.615943378516676e-06,
+        "max_rel_err": 0.0026993146463270322,
+        "max_ulp_err": 0.4991184652544689,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "rmsnorm",
+      "case": "near-sat/wrap gamma=20000 4x16",
+      "shape": "4x16",
+      "cpu_sha256": "9319dc067fe648f6060ee038c435b4d8dca42a9d10741c8a00dfae81f111588f",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "9319dc067fe648f6060ee038c435b4d8dca42a9d10741c8a00dfae81f111588f"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 64,
+        "mse": 268435455.93037915,
+        "mae": 4096.000003806724,
+        "max_abs_err": 65535.99999449251,
+        "max_rel_err": 1.9964929328168366,
+        "max_ulp_err": 4294967295.639061,
+        "wrap_overflow_count": 4,
+        "near_sat_count": 4
+      }
+    },
+    {
+      "group": "chain:matmul->rmsnorm",
+      "case": "std 32x64x64 -> RMSNorm(gamma)",
+      "shape": "32x64x64",
+      "cpu_sha256": "fc956f48bd346bca4a38a7b0e6c2276d8ba822d483990fcf04250b140d67b9c0",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "fc956f48bd346bca4a38a7b0e6c2276d8ba822d483990fcf04250b140d67b9c0"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 2048,
+        "mse": 1.1731766199364983e-10,
+        "mae": 8.88638563600147e-06,
+        "max_abs_err": 2.8555477478542368e-05,
+        "max_rel_err": 0.2545826251644287,
+        "max_ulp_err": 1.8714117720337526,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "chain:matmul->rmsnorm",
+      "case": "wide 16x256x128 -> RMSNorm(gamma)",
+      "shape": "16x256x128",
+      "cpu_sha256": "79554af1636bd0e6797c7c27ee6c7ae06e2340719fc1a5809f06bb7b31e056a5",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "79554af1636bd0e6797c7c27ee6c7ae06e2340719fc1a5809f06bb7b31e056a5"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 2048,
+        "mse": 1.8732780611238159e-10,
+        "mae": 1.1211252358586254e-05,
+        "max_abs_err": 3.83082643651278e-05,
+        "max_rel_err": 0.016869472141144433,
+        "max_ulp_err": 2.5105704134330153,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "chain:matmul->rmsnorm",
+      "case": "small 16x64x64 -> RMSNorm(no gamma)",
+      "shape": "16x64x64",
+      "cpu_sha256": "4913bc0eeb47c506799bf32abc706fcdffb3f87e6478e992494e86158c99872f",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "4913bc0eeb47c506799bf32abc706fcdffb3f87e6478e992494e86158c99872f"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 1024,
+        "mse": 1.0671926747471068e-06,
+        "mae": 0.0008879243937043008,
+        "max_abs_err": 0.0019535462054425246,
+        "max_rel_err": 0.2947983878512398,
+        "max_ulp_err": 128.0276041198813,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "chain:matmul->rmsnorm",
+      "case": "large 16x64x64 -> RMSNorm(gamma)",
+      "shape": "16x64x64",
+      "cpu_sha256": "07d6da8a295468865d38fb863647f75d1e3a9d52415b7fb8e9b448b60b4a6e5e",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "07d6da8a295468865d38fb863647f75d1e3a9d52415b7fb8e9b448b60b4a6e5e"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 1024,
+        "mse": 1.9229905772498944e-11,
+        "mae": 3.809400581869009e-06,
+        "max_abs_err": 7.702309766821624e-06,
+        "max_rel_err": 0.00533070536958169,
+        "max_ulp_err": 0.504778572878422,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0
+      }
+    },
+    {
+      "group": "chain:matmul->softmax",
+      "case": "attn 32x64x32 (scaled Q@K^T)",
+      "shape": "32x64x32",
+      "cpu_sha256": "2eb2ffba1f17e7af06eb7e1e13c97f591be0bc4e636c6c451b59a79bc77ae7d6",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "2eb2ffba1f17e7af06eb7e1e13c97f591be0bc4e636c6c451b59a79bc77ae7d6"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 1024,
+        "mse": 2.0478962116290807e-11,
+        "mae": 3.947995788141386e-06,
+        "max_abs_err": 8.589996024682689e-06,
+        "max_rel_err": 0.004456985884478641,
+        "max_ulp_err": 0.5629539794736047,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": 1.932128998630825e-06,
+        "kl_max": 6.106062375207292e-05,
+        "zero_underflow_count": 0,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 4.0
+      }
+    },
+    {
+      "group": "chain:matmul->softmax",
+      "case": "wide attn 8x64x512 (scaled)",
+      "shape": "8x64x512",
+      "cpu_sha256": "6df9730eba12005b3d969a56976416c913465dd3839129966568a6b4ed6c4dbc",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "6df9730eba12005b3d969a56976416c913465dd3839129966568a6b4ed6c4dbc"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 4096,
+        "mse": 1.9419179403023695e-11,
+        "mae": 3.8138650604229514e-06,
+        "max_abs_err": 7.636222305237687e-06,
+        "max_rel_err": 0.17686533947324418,
+        "max_ulp_err": 0.5004474649960571,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": -2.5643443013647364e-05,
+        "kl_max": 0.0001458087185275552,
+        "zero_underflow_count": 0,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 10.0
+      }
+    },
+    {
+      "group": "chain:matmul->softmax",
+      "case": "tight logits 16x32x64",
+      "shape": "16x32x64",
+      "cpu_sha256": "f104a1e9a344c75ea939a5fa3b0862b64e913ea36ddecc66aad063bf9dac8c13",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "f104a1e9a344c75ea939a5fa3b0862b64e913ea36ddecc66aad063bf9dac8c13"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 1024,
+        "mse": 1.959407156503963e-11,
+        "mae": 3.799988929670811e-06,
+        "max_abs_err": 7.756240701959488e-06,
+        "max_rel_err": 0.0004963381600439638,
+        "max_ulp_err": 0.508312990643617,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": -9.496619917963447e-06,
+        "kl_max": 6.107609858517253e-05,
+        "zero_underflow_count": 0,
+        "zero_underflow_ge_half_ulp": 0,
+        "max_row_sum_drift_ulp": 5.0
+      }
+    },
+    {
+      "group": "chain:matmul->softmax",
+      "case": "sharp logits 16x64x64",
+      "shape": "16x64x64",
+      "cpu_sha256": "e2ddbcfeafb2e6e0637de17e3c506f058190e92624034b207c5a36668124b7cb",
+      "gpu_sha256": {
+        "GPU 0 (Apple A18 Pro)": "e2ddbcfeafb2e6e0637de17e3c506f058190e92624034b207c5a36668124b7cb"
+      },
+      "gpu_parity": true,
+      "metrics": {
+        "num_elements": 1024,
+        "mse": 1.4919613645307065e-11,
+        "mae": 2.985941317684278e-06,
+        "max_abs_err": 7.635080079342782e-06,
+        "max_rel_err": 1.001491543841808,
+        "max_ulp_err": 0.5003726080798085,
+        "wrap_overflow_count": 0,
+        "near_sat_count": 0,
+        "kl_mean": 0.0007441085133900057,
+        "kl_max": 0.001122554644920698,
+        "zero_underflow_count": 395,
+        "zero_underflow_ge_half_ulp": 1,
+        "max_row_sum_drift_ulp": 5.0
+      }
+    }
+  ]
+}
