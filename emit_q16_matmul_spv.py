@@ -166,6 +166,7 @@ class SpirvQ16MatmulEmitter:
         v_acc_lo_var = self.alloc_id()
         v_acc_hi_var = self.alloc_id()
         v_k_var = self.alloc_id()
+        v_b_idx_var = self.alloc_id()
 
         gid_vec = self.alloc_id()
         row = self.alloc_id()
@@ -193,7 +194,7 @@ class SpirvQ16MatmulEmitter:
         a_val = self.alloc_id()
 
         idx_b = self.alloc_id()
-        mul_kn = self.alloc_id()
+        b_idx_next = self.alloc_id()
         ptr_b_elem = self.alloc_id()
         b_val = self.alloc_id()
 
@@ -309,6 +310,7 @@ class SpirvQ16MatmulEmitter:
         fn_body += _inst(OP_VARIABLE, t_ptr_fn_u32, v_acc_lo_var, STORAGE_CLASS_FUNCTION)
         fn_body += _inst(OP_VARIABLE, t_ptr_fn_u32, v_acc_hi_var, STORAGE_CLASS_FUNCTION)
         fn_body += _inst(OP_VARIABLE, t_ptr_fn_u32, v_k_var, STORAGE_CLASS_FUNCTION)
+        fn_body += _inst(OP_VARIABLE, t_ptr_fn_u32, v_b_idx_var, STORAGE_CLASS_FUNCTION)
 
         fn_body += _inst(OP_LOAD, t_u32_vec3, gid_vec, v_gl_invoc_id)
         fn_body += _inst(OP_COMPOSITE_EXTRACT, t_u32, row, gid_vec, 1)  # y -> row (M)
@@ -330,9 +332,11 @@ class SpirvQ16MatmulEmitter:
 
         # In-bounds setup
         fn_body += _inst(OP_LABEL, b_in_bounds)
+        fn_body += _inst(OP_I_MUL, t_u32, mul_rk, row, k_dim)
         fn_body += _inst(OP_STORE, v_acc_lo_var, c_u32_0)
         fn_body += _inst(OP_STORE, v_acc_hi_var, c_u32_0)
         fn_body += _inst(OP_STORE, v_k_var, c_u32_0)
+        fn_body += _inst(OP_STORE, v_b_idx_var, col)
         fn_body += _inst(OP_BRANCH, b_loop_hdr)
 
         # Loop header: OpLoopMerge immediately precedes branch to condition block
@@ -350,13 +354,11 @@ class SpirvQ16MatmulEmitter:
 
         # Loop body: 64-bit Q32.32 multiply-accumulate via OpSMulExtended + OpIAddCarry
         fn_body += _inst(OP_LABEL, b_loop_body)
-        fn_body += _inst(OP_I_MUL, t_u32, mul_rk, row, k_dim)
         fn_body += _inst(OP_I_ADD, t_u32, idx_a, mul_rk, k_cur)
         fn_body += _inst(OP_ACCESS_CHAIN, t_ptr_ssbo_i32, ptr_a_elem, v_ssbo_a, c_u32_0, idx_a)
         fn_body += _inst(OP_LOAD, t_i32, a_val, ptr_a_elem)
 
-        fn_body += _inst(OP_I_MUL, t_u32, mul_kn, k_cur, n_dim)
-        fn_body += _inst(OP_I_ADD, t_u32, idx_b, mul_kn, col)
+        fn_body += _inst(OP_LOAD, t_u32, idx_b, v_b_idx_var)
         fn_body += _inst(OP_ACCESS_CHAIN, t_ptr_ssbo_i32, ptr_b_elem, v_ssbo_b, c_u32_0, idx_b)
         fn_body += _inst(OP_LOAD, t_i32, b_val, ptr_b_elem)
 
@@ -376,10 +378,12 @@ class SpirvQ16MatmulEmitter:
         fn_body += _inst(OP_STORE, v_acc_hi_var, acc_hi_next)
         fn_body += _inst(OP_BRANCH, b_loop_latch)
 
-        # Loop latch: k = k + 1, then jump back to loop header (back-edge target)
+        # Loop latch: k = k + 1, b_idx = b_idx + N, then jump back to loop header
         fn_body += _inst(OP_LABEL, b_loop_latch)
         fn_body += _inst(OP_I_ADD, t_u32, k_next, k_cur, c_u32_1)
         fn_body += _inst(OP_STORE, v_k_var, k_next)
+        fn_body += _inst(OP_I_ADD, t_u32, b_idx_next, idx_b, n_dim)
+        fn_body += _inst(OP_STORE, v_b_idx_var, b_idx_next)
         fn_body += _inst(OP_BRANCH, b_loop_hdr)
 
         # Loop exit: C[row * N + col] = i32(((acc_i64 + half) >> q_shift) & 0xFFFFFFFF)
@@ -432,9 +436,23 @@ class SpirvQ16MatmulEmitter:
         return np.asarray(header + body, dtype=np.uint32)
 
 
+def emit_q16_matmul_gemv_spv(local_size_x: int = 64, q_shift: int = 16) -> np.ndarray:
+    """Emit a 1D workgroup (local_size_x x 1) SPIR-V shader specialized for M=1 decode (GEMV)."""
+    return SpirvQ16MatmulEmitter(
+        local_size_x=local_size_x,
+        local_size_y=1,
+        q_shift=q_shift,
+    ).emit()
+
+
 if __name__ == "__main__":
     words = SpirvQ16MatmulEmitter(local_size_x=8, local_size_y=8, q_shift=16).emit()
-    print(f"Emitted {words.size} uint32 words ({words.nbytes} bytes)")
+    print(f"Emitted 2D matmul: {words.size} uint32 words ({words.nbytes} bytes)")
     print("First 8 words (hex):", [hex(int(w)) for w in words[:8]])
     with open("q16_matmul.spv", "wb") as f:
         f.write(words.astype("<u4").tobytes())
+
+    gemv_words = emit_q16_matmul_gemv_spv(local_size_x=64, q_shift=16)
+    print(f"Emitted M=1 GEMV : {gemv_words.size} uint32 words ({gemv_words.nbytes} bytes)")
+    with open("q16_matmul_gemv.spv", "wb") as f:
+        f.write(gemv_words.astype("<u4").tobytes())

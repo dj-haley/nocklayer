@@ -42,6 +42,7 @@ def expected_q16_rope_bytes(
     x_atom: int,
     cos_q24: np.ndarray,
     sin_q24: np.ndarray,
+    layout: str = "adjacent",
 ) -> bytes:
     """Pure-Python arbitrary-precision integer spec for Q16.16 RoPE."""
     if bh * sl * hd == 0:
@@ -60,14 +61,18 @@ def expected_q16_rope_bytes(
         for p in range(sl):
             tp = p + pos_offset
             for j in range(half_dim):
-                xe = int(x_arr[b, p, 2 * j])
-                xo = int(x_arr[b, p, 2 * j + 1])
+                if layout == "adjacent":
+                    i0, i1 = 2 * j, 2 * j + 1
+                else:
+                    i0, i1 = j, j + half_dim
+                xe = int(x_arr[b, p, i0])
+                xo = int(x_arr[b, p, i1])
                 cv = int(cos_q24[tp, j])
                 sv = int(sin_q24[tp, j])
                 re = wrap_i64(xe * cv - xo * sv + ROPE_TRIG_HALF)
                 ro = wrap_i64(xe * sv + xo * cv + ROPE_TRIG_HALF)
-                out[b, p, 2 * j] = np.uint32((re >> ROPE_TRIG_SHIFT) & 0xFFFFFFFF).view("<i4")
-                out[b, p, 2 * j + 1] = np.uint32((ro >> ROPE_TRIG_SHIFT) & 0xFFFFFFFF).view("<i4")
+                out[b, p, i0] = np.uint32((re >> ROPE_TRIG_SHIFT) & 0xFFFFFFFF).view("<i4")
+                out[b, p, i1] = np.uint32((ro >> ROPE_TRIG_SHIFT) & 0xFFFFFFFF).view("<i4")
     return out.tobytes()
 
 
@@ -75,6 +80,7 @@ def float64_rope_ref(
     x_arr: np.ndarray,
     pos_offset: int = 0,
     base: float = 10000.0,
+    layout: str = "adjacent",
 ) -> np.ndarray:
     x64 = x_arr.astype(np.float64) / Q_ONE
     if x64.ndim == 2:
@@ -82,15 +88,21 @@ def float64_rope_ref(
     else:
         x3 = x64
     _, sl, hd = x3.shape
+    half_dim = hd // 2
     pos = (np.arange(sl, dtype=np.float64) + pos_offset)[:, None]
     inv_freq = 1.0 / (base ** (np.arange(0, hd, 2, dtype=np.float64) / float(hd)))
     angles = pos * inv_freq[None, :]
     c = np.cos(angles)[None, :, :]
     s = np.sin(angles)[None, :, :]
-    xe, xo = x3[:, :, 0::2], x3[:, :, 1::2]
     out = np.empty_like(x3)
-    out[:, :, 0::2] = xe * c - xo * s
-    out[:, :, 1::2] = xe * s + xo * c
+    if layout == "adjacent":
+        xe, xo = x3[:, :, 0::2], x3[:, :, 1::2]
+        out[:, :, 0::2] = xe * c - xo * s
+        out[:, :, 1::2] = xe * s + xo * c
+    else:
+        xe, xo = x3[:, :, :half_dim], x3[:, :, half_dim:]
+        out[:, :, :half_dim] = xe * c - xo * s
+        out[:, :, half_dim:] = xe * s + xo * c
     return out.reshape(x64.shape)
 
 
@@ -104,10 +116,11 @@ def eval_nock_rope(
     sin_q24: np.ndarray,
     device_idx: int | None,
     spv_words: np.ndarray | None,
+    layout: str = "adjacent",
 ) -> bytes:
     arena = NockArena()
     ev = NockEvaluator(arena)
-    jet_fn = make_rope_jet(device_idx=device_idx, spv_words=spv_words)
+    jet_fn = make_rope_jet(device_idx=device_idx, spv_words=spv_words, layout=layout)
     ev.register_jet(JET_TAG_ROPE, jet_fn)
     try:
         tl = int(cos_q24.shape[0])
@@ -204,6 +217,33 @@ def main() -> None:
             print(f"  GPU {int(g['index'])} ({g['name']}): OK ({cpu_t_hash[:16]}...)")
         finally:
             ctx.close()
+
+    print("\n=== Qwen2.5 half_split (rotate_half) RoPE (base=1,000,000) ===")
+    spv_half = SpirvQ16RopeEmitter(local_size_x=64, layout="half_split").emit() if gpus else None
+    hs_arr = to_q16_arr(rng.normal(0.0, 1.5, size=(4, 7, 64)))
+    bh, sl, hd = hs_arr.shape
+    cos_hs, sin_hs = build_rope_tables_q24(128, hd, base=1_000_000.0)
+    hs_atom = arr_to_atom(hs_arr)
+    exp_hs = expected_q16_rope_bytes(
+        bh, sl, hd, 19, hs_atom, cos_hs, sin_hs, layout="half_split"
+    )
+    exp_hs_digest = hashlib.sha256(exp_hs).hexdigest()
+    ref_hs_f64 = float64_rope_ref(hs_arr, pos_offset=19, base=1_000_000.0, layout="half_split")
+    got_hs_f64 = np.frombuffer(exp_hs, dtype="<i4").reshape(hs_arr.shape).astype(np.float64) / Q_ONE
+    hs_ulp = float(np.max(np.abs(got_hs_f64 - ref_hs_f64)) * Q_ONE)
+    assert hs_ulp <= 1.5, f"half_split RoPE ULP error exceeded 1.5: {hs_ulp:.4f}"
+    print(f"  Expected Q16.16 : {exp_hs_digest} (max err vs f64: {hs_ulp:.3f} ULP)")
+    hs_digests: dict[str, str] = {}
+    for t_name, dev_idx in targets:
+        raw = eval_nock_rope(
+            bh, sl, hd, 19, hs_atom, cos_hs, sin_hs, dev_idx, spv_half, layout="half_split"
+        )
+        d = hashlib.sha256(raw).hexdigest()
+        hs_digests[t_name] = d
+        print(f"  {t_name}: {d}")
+    if len(set(hs_digests.values())) != 1 or next(iter(hs_digests.values())) != exp_hs_digest:
+        raise AssertionError(f"half_split hash mismatch: expected={exp_hs_digest}, got={hs_digests}")
+    print("  Parity across CPU + all detected targets: True")
 
     print("\nAll Q16.16 RoPE determinism, accuracy, and parity checks PASSED!")
 

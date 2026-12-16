@@ -67,11 +67,26 @@ def _eval_jet(arena: NockArena, ev: NockEvaluator, tag: int, arg_noun_ref: int) 
     return ev.tar(arg_noun_ref, formula_ref)
 
 
-def nock_matmul(arena: NockArena, ev: NockEvaluator, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+def nock_matmul(
+    arena: NockArena,
+    ev: NockEvaluator,
+    a: np.ndarray,
+    b: np.ndarray | None = None,
+    *,
+    b_ref: int | None = None,
+    b_shape: tuple[int, int] | None = None,
+) -> np.ndarray:
     a_i32 = np.asarray(a, dtype="<i4")
-    b_i32 = np.asarray(b, dtype="<i4")
     m, k = a_i32.shape
-    k2, n = b_i32.shape
+    if b_ref is not None and b_shape is not None:
+        k2, n = int(b_shape[0]), int(b_shape[1])
+        b_atom_ref = b_ref
+    else:
+        if b is None:
+            raise ValueError("Either b or both b_ref and b_shape must be provided")
+        b_i32 = np.asarray(b, dtype="<i4")
+        k2, n = b_i32.shape
+        b_atom_ref = _pack_i32_array(arena, b_i32) if b_ref is None else b_ref
     if k != k2:
         raise ValueError(f"Inner dimensions mismatch: ({m}, {k}) vs ({k2}, {n})")
     arg_ref = arena.cell(
@@ -80,7 +95,7 @@ def nock_matmul(arena: NockArena, ev: NockEvaluator, a: np.ndarray, b: np.ndarra
             arena.atom_from_int(k),
             arena.cell(
                 arena.atom_from_int(n),
-                arena.cell(_pack_i32_array(arena, a_i32), _pack_i32_array(arena, b_i32)),
+                arena.cell(_pack_i32_array(arena, a_i32), b_atom_ref),
             ),
         ),
     )
@@ -94,11 +109,18 @@ def nock_rmsnorm(
     x: np.ndarray,
     gamma: np.ndarray | None = None,
     eps_q32: int = DEFAULT_EPS_Q32,
+    *,
+    gamma_ref: int | None = None,
 ) -> np.ndarray:
     x_i32 = np.asarray(x, dtype="<i4")
     m, n = x_i32.shape
     x_ref = _pack_i32_array(arena, x_i32)
-    payload_ref = x_ref if gamma is None else arena.cell(x_ref, _pack_i32_array(arena, gamma))
+    if gamma_ref is not None:
+        payload_ref = arena.cell(x_ref, gamma_ref)
+    elif gamma is not None:
+        payload_ref = arena.cell(x_ref, _pack_i32_array(arena, gamma))
+    else:
+        payload_ref = x_ref
     arg_ref = arena.cell(
         arena.atom_from_int(m),
         arena.cell(
@@ -121,13 +143,21 @@ def nock_softmax(arena: NockArena, ev: NockEvaluator, x: np.ndarray) -> np.ndarr
     return _unpack_i32_atom(arena, out_ref, m * n).reshape((m, n))
 
 
-def nock_add(arena: NockArena, ev: NockEvaluator, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+def nock_add(
+    arena: NockArena,
+    ev: NockEvaluator,
+    a: np.ndarray,
+    b: np.ndarray,
+    *,
+    b_ref: int | None = None,
+) -> np.ndarray:
     a_i32 = np.asarray(a, dtype="<i4")
     b_i32 = np.asarray(b, dtype="<i4")
     n = int(a_i32.size)
+    b_atom_ref = _pack_i32_array(arena, b_i32) if b_ref is None else b_ref
     arg_ref = arena.cell(
         arena.atom_from_int(n),
-        arena.cell(_pack_i32_array(arena, a_i32), _pack_i32_array(arena, b_i32)),
+        arena.cell(_pack_i32_array(arena, a_i32), b_atom_ref),
     )
     out_ref = _eval_jet(arena, ev, JET_TAG_ADD, arg_ref)
     return _unpack_i32_atom(arena, out_ref, n).reshape(a_i32.shape)
@@ -163,10 +193,15 @@ def nock_rope(
     cos_q24: np.ndarray,
     sin_q24: np.ndarray,
     pos_offset: int = 0,
+    *,
+    cos_ref: int | None = None,
+    sin_ref: int | None = None,
 ) -> np.ndarray:
     x_i32 = np.asarray(x, dtype="<i4")
     bh, sl, hd = x_i32.shape
     tl = int(cos_q24.shape[0])
+    c_atom_ref = _pack_i32_array(arena, cos_q24) if cos_ref is None else cos_ref
+    s_atom_ref = _pack_i32_array(arena, sin_q24) if sin_ref is None else sin_ref
     arg_ref = arena.cell(
         arena.atom_from_int(bh),
         arena.cell(
@@ -179,10 +214,7 @@ def nock_rope(
                         arena.atom_from_int(tl),
                         arena.cell(
                             _pack_i32_array(arena, x_i32),
-                            arena.cell(
-                                _pack_i32_array(arena, cos_q24),
-                                _pack_i32_array(arena, sin_q24),
-                            ),
+                            arena.cell(c_atom_ref, s_atom_ref),
                         ),
                     ),
                 ),
@@ -248,17 +280,30 @@ def _f64_rmsnorm(x: np.ndarray, gamma: np.ndarray, eps_q32: int) -> np.ndarray:
     return (x / rms) * gamma
 
 
-def _f64_rope(x3: np.ndarray, pos_offset: int = 0, base: float = 10000.0) -> np.ndarray:
+def _f64_rope(
+    x3: np.ndarray,
+    pos_offset: int = 0,
+    base: float = 10000.0,
+    layout: str = "adjacent",
+) -> np.ndarray:
     _, sl, hd = x3.shape
+    half_dim = hd // 2
     pos = (np.arange(sl, dtype=np.float64) + pos_offset)[:, None]
     inv_freq = 1.0 / (base ** (np.arange(0, hd, 2, dtype=np.float64) / float(hd)))
     angles = pos * inv_freq[None, :]
     c = np.cos(angles)[None, :, :]
     s = np.sin(angles)[None, :, :]
-    xe, xo = x3[:, :, 0::2], x3[:, :, 1::2]
     out = np.empty_like(x3)
-    out[:, :, 0::2] = xe * c - xo * s
-    out[:, :, 1::2] = xe * s + xo * c
+    if layout == "adjacent":
+        xe, xo = x3[:, :, 0::2], x3[:, :, 1::2]
+        out[:, :, 0::2] = xe * c - xo * s
+        out[:, :, 1::2] = xe * s + xo * c
+    elif layout == "half_split":
+        xe, xo = x3[:, :, :half_dim], x3[:, :, half_dim:]
+        out[:, :, :half_dim] = xe * c - xo * s
+        out[:, :, half_dim:] = xe * s + xo * c
+    else:
+        raise ValueError(f"Unsupported RoPE layout: {layout!r}")
     return out
 
 
@@ -380,16 +425,17 @@ def forward_1block_float64(
 # =============================================================================
 
 
-def emit_all_spv() -> dict[str, np.ndarray]:
+def emit_all_spv(rope_layout: str = "adjacent") -> dict[str, np.ndarray]:
     return {
         "matmul": SpirvQ16MatmulEmitter(local_size_x=8, local_size_y=8, q_shift=Q_SHIFT).emit(),
+        "matmul_gemv": SpirvQ16MatmulEmitter(local_size_x=64, local_size_y=1, q_shift=Q_SHIFT).emit(),
         "softmax": SpirvQ16SoftmaxEmitter(local_size_x=64).emit(),
         "rmsnorm": SpirvQ16RmsNormEmitter(local_size_x=64).emit(),
         "add": SpirvQ16AddEmitter(local_size_x=64).emit(),
         "mul": SpirvQ16MulEmitter(local_size_x=64).emit(),
         "silu": SpirvQ16SiluEmitter(local_size_x=64).emit(),
         "gelu": SpirvQ16GeluEmitter(local_size_x=64).emit(),
-        "rope": SpirvQ16RopeEmitter(local_size_x=64).emit(),
+        "rope": SpirvQ16RopeEmitter(local_size_x=64, layout=rope_layout).emit(),
     }
 
 

@@ -28,8 +28,11 @@ def _compute_q16_rope_cpu(
     cos_q24: np.ndarray,
     sin_q24: np.ndarray,
     pos_offset: int = 0,
+    layout: str = "adjacent",
 ) -> np.ndarray:
-    """Deterministic Q16.16 RoPE (adjacent-pair layout) matching q16_rope.spv bit-for-bit."""
+    """Deterministic Q16.16 RoPE ('adjacent' or 'half_split') matching q16_rope.spv bit-for-bit."""
+    if layout not in ("adjacent", "half_split"):
+        raise ValueError(f"Unsupported RoPE layout: {layout!r}")
     x_i32 = np.asarray(x, dtype="<i4")
     if x_i32.ndim not in (2, 3):
         raise ValueError(
@@ -58,8 +61,12 @@ def _compute_q16_rope_cpu(
     if x_i32.size == 0:
         return np.zeros(orig_shape, dtype="<i4")
 
-    x_even = x3[:, :, 0::2].astype("<i8").view("<u8")
-    x_odd = x3[:, :, 1::2].astype("<i8").view("<u8")
+    if layout == "adjacent":
+        x_even = x3[:, :, 0::2].astype("<i8").view("<u8")
+        x_odd = x3[:, :, 1::2].astype("<i8").view("<u8")
+    else:
+        x_even = x3[:, :, :half_dim].astype("<i8").view("<u8")
+        x_odd = x3[:, :, half_dim:].astype("<i8").view("<u8")
     c_u64 = cos_i32[pos_offset : pos_offset + seq_len, :][None, :, :].astype("<i8").view("<u8")
     s_u64 = sin_i32[pos_offset : pos_offset + seq_len, :][None, :, :].astype("<i8").view("<u8")
 
@@ -71,8 +78,12 @@ def _compute_q16_rope_cpu(
     odd_out = ((odd_acc.view("<i8") >> np.int64(ROPE_TRIG_SHIFT)).view("<u8") & np.uint64(0xFFFFFFFF)).astype("<u4").view("<i4")
 
     out = np.empty((batch_heads, seq_len, head_dim), dtype="<i4")
-    out[:, :, 0::2] = even_out
-    out[:, :, 1::2] = odd_out
+    if layout == "adjacent":
+        out[:, :, 0::2] = even_out
+        out[:, :, 1::2] = odd_out
+    else:
+        out[:, :, :half_dim] = even_out
+        out[:, :, half_dim:] = odd_out
     return out.reshape(orig_shape).copy()
 
 
@@ -111,14 +122,17 @@ def make_rope_jet(
     device_idx: int | None = None,
     spv_words: np.ndarray | None = None,
     local_size_x: int = 64,
+    layout: str = "adjacent",
 ) -> RopeJetFn:
     """Returns a %rope jet reusing a persistent VulkanRopeContext when device_idx is set."""
+    if layout not in ("adjacent", "half_split"):
+        raise ValueError(f"Unsupported RoPE layout: {layout!r}")
     vk_ctx: VulkanRopeContext | None = None
     if device_idx is not None:
         compiled_spv = (
             spv_words
             if spv_words is not None
-            else SpirvQ16RopeEmitter(local_size_x=local_size_x).emit()
+            else SpirvQ16RopeEmitter(local_size_x=local_size_x, layout=layout).emit()
         )
         vk_ctx = VulkanRopeContext(
             spv_words=compiled_spv, device_idx=device_idx, local_size_x=local_size_x
@@ -127,7 +141,7 @@ def make_rope_jet(
     def _jet(arena: NockArena, arg_ref: int) -> int:
         x, cos_q24, sin_q24, po = _unpack_rope_arg(arena, arg_ref)
         if vk_ctx is None:
-            y = _compute_q16_rope_cpu(x, cos_q24, sin_q24, pos_offset=po)
+            y = _compute_q16_rope_cpu(x, cos_q24, sin_q24, pos_offset=po, layout=layout)
         else:
             y = vk_ctx.run(x, cos_q24, sin_q24, pos_offset=po)
         return _pack_i32_array(arena, y)

@@ -26,6 +26,23 @@ class NockArena:
         self.limbs = np.zeros(initial_limbs, dtype=np.uint64)
         self.limb_count = 0
 
+    def checkpoint(self) -> tuple[int, int]:
+        """Snapshot current (slot_count, limb_count) so ephemeral activations can be reclaimed."""
+        return (self.slot_count, self.limb_count)
+
+    def restore(self, mark: tuple[int, int]) -> None:
+        """Rewind arena to a prior checkpoint without disturbing earlier immutable atoms/cells."""
+        slot_mark, limb_mark = mark
+        if (
+            slot_mark < 0
+            or slot_mark > self.slot_count
+            or limb_mark < 0
+            or limb_mark > self.limb_count
+        ):
+            raise NockCrash(f"Invalid arena checkpoint: {mark}")
+        self.slot_count = slot_mark
+        self.limb_count = limb_mark
+
     def _alloc_slot(self, word: np.uint64) -> int:
         if self.slot_count >= self.slots.size:
             grown = np.zeros(self.slots.size * 2, dtype=np.uint64)
@@ -108,6 +125,105 @@ class NockArena:
         for offset in range(count - 1, -1, -1):
             acc = (acc << 64) | int(self.limbs[start + offset])
         return acc
+
+    def atom_from_i32_array(self, arr: np.ndarray) -> int:
+        """Vectorized canonical Nock atom packing from <i4 array directly into uint64 limbs.
+
+        Produces the exact same slot/limb representation as:
+          atom_from_int(int.from_bytes(np.asarray(arr, dtype='<i4').ravel().tobytes(), 'little'))
+        without creating a Python big int or looping bit-shifts.
+        """
+        flat_u32 = np.ascontiguousarray(arr, dtype="<i4").ravel().view("<u4")
+        n = int(flat_u32.size)
+        if n == 0:
+            return self._alloc_slot(np.uint64(0))
+
+        # Strip trailing zero uint32s in O(1) for typical non-zero arrays (no index alloc)
+        last = n - 1
+        while last >= 0 and flat_u32[last] == 0:
+            last -= 1
+        if last < 0:
+            return self._alloc_slot(np.uint64(0))
+
+        eff_n = last + 1
+        if eff_n == 1:
+            return self._alloc_slot(np.uint64(flat_u32[0]))
+        if eff_n == 2:
+            lo = int(flat_u32[0])
+            hi = int(flat_u32[1])
+            val = (hi << 32) | lo
+            if val <= int(MASK_DIRECT_VAL):
+                return self._alloc_slot(np.uint64(val))
+
+        num_limbs = (eff_n + 1) // 2
+        if num_limbs >= (1 << 30):
+            raise NockCrash(f"Invalid indirect limb length: {num_limbs}")
+        while self.limb_count + num_limbs > self.limbs.size:
+            grown = np.zeros(self.limbs.size * 2, dtype=np.uint64)
+            grown[: self.limb_count] = self.limbs[: self.limb_count]
+            self.limbs = grown
+
+        start = self.limb_count
+        full_pairs = eff_n // 2
+        if full_pairs > 0:
+            self.limbs[start : start + full_pairs] = flat_u32[: full_pairs * 2].view("<u8")
+        if eff_n & 1:
+            self.limbs[start + full_pairs] = np.uint64(flat_u32[eff_n - 1])
+        self.limb_count += num_limbs
+
+        word = TAG_INDIRECT | (np.uint64(num_limbs) << np.uint64(32)) | np.uint64(start)
+        return self._alloc_slot(word)
+
+    def atom_to_i32_array(self, ref: int, expected_len: int) -> np.ndarray:
+        """Vectorized canonical Nock atom unpacking directly from uint64 limbs to <i4 array."""
+        if self.is_cell(ref):
+            raise NockCrash(f"Ref {ref} is a cell, not an atom")
+        if expected_len < 0:
+            raise ValueError(f"expected_len must be non-negative, got {expected_len}")
+
+        word = self.slots[ref]
+        if expected_len == 0:
+            if word != np.uint64(0):
+                raise OverflowError("int too big to convert")
+            return np.zeros(0, dtype="<i4")
+
+        out = np.zeros(expected_len, dtype="<i4")
+        out_u32 = out.view("<u4")
+
+        if not (word & TAG_INDIRECT):
+            val = int(word & MASK_DIRECT_VAL)
+            if val == 0:
+                return out
+            lo = val & 0xFFFFFFFF
+            hi = val >> 32
+            if expected_len == 1 and hi != 0:
+                raise OverflowError("int too big to convert")
+            out_u32[0] = lo
+            if hi != 0:
+                out_u32[1] = hi
+            return out
+
+        start = int(word & MASK_32)
+        count = int((word >> np.uint64(32)) & np.uint64(0x3FFFFFFF))
+        if start + count > self.limb_count:
+            raise NockCrash("Corrupt indirect atom limb slice")
+
+        max_limbs = (expected_len + 1) // 2
+        if count > max_limbs:
+            raise OverflowError("int too big to convert")
+
+        if (expected_len & 1) and count == max_limbs:
+            top_limb = int(self.limbs[start + count - 1])
+            if (top_limb >> 32) != 0:
+                raise OverflowError("int too big to convert")
+            full_limbs = count - 1
+            if full_limbs > 0:
+                out_u32[: full_limbs * 2].view("<u8")[:] = self.limbs[start : start + full_limbs]
+            out_u32[full_limbs * 2] = top_limb & 0xFFFFFFFF
+        else:
+            out_u32[: count * 2].view("<u8")[:] = self.limbs[start : start + count]
+
+        return out
 
     def from_py(self, obj: int | list | tuple) -> int:
         if isinstance(obj, bool):
@@ -292,18 +408,11 @@ class NockEvaluator:
 
 
 def _unpack_i32_atom(arena: NockArena, ref: int, expected_len: int) -> np.ndarray:
-    raw_int = arena.atom_to_int(ref)
-    if raw_int == 0:
-        return np.zeros(expected_len, dtype="<i4")
-    raw_bytes = raw_int.to_bytes(expected_len * 4, byteorder="little", signed=False)
-    return np.frombuffer(raw_bytes, dtype="<i4").copy()
+    return arena.atom_to_i32_array(ref, expected_len)
 
 
 def _pack_i32_array(arena: NockArena, arr: np.ndarray) -> int:
-    flat = np.asarray(arr, dtype="<i4").ravel()
-    raw_bytes = flat.tobytes()
-    val = int.from_bytes(raw_bytes, byteorder="little", signed=False)
-    return arena.atom_from_int(val)
+    return arena.atom_from_i32_array(arr)
 
 
 def _compute_q16_matmul_cpu(a: np.ndarray, b: np.ndarray, q_shift: int = 16) -> np.ndarray:
@@ -344,8 +453,16 @@ def make_matmul_jet(
     local_size_x: int = 8,
     local_size_y: int = 8,
     q_shift: int = 16,
+    gemv_spv_words: np.ndarray | None = None,
+    gemv_local_size_x: int = 64,
+    cache_b_below_ref: int | None = None,
+    max_b_cache_bytes: int | None = None,
 ) -> MatmulJetFn:
-    """Returns a %matmul jet reusing a persistent VulkanMatmulContext when device_idx is set."""
+    """Returns a %matmul jet reusing a persistent VulkanMatmulContext when device_idx is set.
+
+    When `cache_b_below_ref` is set, any B matrix whose Nock arena ref is strictly below that
+    checkpoint is uploaded to Vulkan once and reused without re-unpacking or re-uploading.
+    """
     vk_ctx: VulkanMatmulContext | None = None
     if device_idx is not None:
         compiled_spv = (
@@ -357,11 +474,23 @@ def make_matmul_jet(
                 q_shift=q_shift,
             ).emit()
         )
+        compiled_gemv = (
+            gemv_spv_words
+            if gemv_spv_words is not None
+            else SpirvQ16MatmulEmitter(
+                local_size_x=gemv_local_size_x,
+                local_size_y=1,
+                q_shift=q_shift,
+            ).emit()
+        )
         vk_ctx = VulkanMatmulContext(
             spv_words=compiled_spv,
             device_idx=device_idx,
             local_size_x=local_size_x,
             local_size_y=local_size_y,
+            gemv_spv_words=compiled_gemv,
+            gemv_local_size_x=gemv_local_size_x,
+            max_b_cache_bytes=max_b_cache_bytes,
         )
 
     def _jet(arena: NockArena, arg_ref: int) -> int:
@@ -375,11 +504,19 @@ def make_matmul_jet(
         n = arena.atom_to_int(n_ref)
 
         a = _unpack_i32_atom(arena, a_ref, m * k).reshape((m, k))
-        b = _unpack_i32_atom(arena, b_ref, k * n).reshape((k, n))
 
         if vk_ctx is None:
+            b = _unpack_i32_atom(arena, b_ref, k * n).reshape((k, n))
             c = _compute_q16_matmul_cpu(a, b, q_shift=q_shift)
+        elif cache_b_below_ref is not None and b_ref < cache_b_below_ref:
+            c = vk_ctx.run_cached_b(
+                a,
+                (id(arena), b_ref, k, n),
+                (k, n),
+                lambda: _unpack_i32_atom(arena, b_ref, k * n).reshape((k, n)),
+            )
         else:
+            b = _unpack_i32_atom(arena, b_ref, k * n).reshape((k, n))
             c = vk_ctx.run(a, b)
         return _pack_i32_array(arena, c)
 

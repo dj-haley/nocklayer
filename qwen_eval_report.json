@@ -1,0 +1,519 @@
+{
+  "timestamp_utc": "2026-12-16T17:45:07.059933+00:00",
+  "hardware": {
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "cpu": "Apple A18 Pro",
+    "vulkan_gpu": {
+      "index": 0,
+      "name": "Apple A18 Pro",
+      "device_type": 1,
+      "api_version": 4202853
+    },
+    "peak_rss_mb": 3946.5
+  },
+  "model": {
+    "repo_id": "Qwen/Qwen2.5-0.5B-Instruct",
+    "checkpoint_dir": "/Users/djhaley/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775",
+    "num_layers": 24,
+    "total_params": 494032768,
+    "q16_weight_bytes": 1976131072,
+    "q16_weight_gb": 1.84,
+    "d_model": 896,
+    "n_heads": 14,
+    "n_kv_heads": 2,
+    "head_dim": 64,
+    "d_ff": 4864,
+    "vocab_size": 151936,
+    "mlp_act": "silu",
+    "qkv_bias": true,
+    "rope_theta": 1000000.0,
+    "rope_layout": "half_split",
+    "rms_norm_eps": 1e-06,
+    "eps_q32": 4295,
+    "tie_word_embeddings": true,
+    "load_time_s": 7.49,
+    "max_abs_weight_f32": 214.0,
+    "clamped_weight_count": 0
+  },
+  "evaluations": [
+    {
+      "id": "completion_france",
+      "prompt": "The capital of France is",
+      "chat": false,
+      "prompt_token_count": 5,
+      "prompt_token_ids": [
+        785,
+        6722,
+        315,
+        9625,
+        374
+      ],
+      "max_new_tokens": 16,
+      "generated_token_count": 16,
+      "generated_token_ids": [
+        12095,
+        13,
+        1084,
+        374,
+        279,
+        7772,
+        3283,
+        304,
+        4505,
+        323,
+        279,
+        4843,
+        7772,
+        3283,
+        304,
+        279
+      ],
+      "stopped_on_eos": false,
+      "generated_text": " Paris. It is the largest city in Europe and the third largest city in the",
+      "generated_text_raw": " Paris. It is the largest city in Europe and the third largest city in the",
+      "first_step_logits_sha256": "dae7860b28150409a2833d548989e8949685fa1e6d3284784434b50b5394ab9a",
+      "last_step_index": 15,
+      "last_step_logits_sha256": "adc0c1b600272fcf3edf65ab2a04fd316842fa1b25552b0932d6bfc853925b75",
+      "parity": {
+        "exact_sha256_parity": true,
+        "tokens_match": true,
+        "layers_match": true,
+        "kv_cache_match": true,
+        "logits_match": true,
+        "steps_verified": 16,
+        "num_layers": 24,
+        "layer_hashes_checked": 432,
+        "kv_hashes_checked": 16,
+        "logits_hashes_checked": 16
+      },
+      "telemetry": {
+        "peak_layer": "layer_17",
+        "max_abs_q16": 103547607,
+        "max_abs_float": 1580.0111,
+        "pct_of_int32_max": 4.82,
+        "headroom_factor": 20.74,
+        "near_saturation_count": 0,
+        "clamped_weight_count": 0,
+        "prefill_per_layer": {
+          "emb": {
+            "max_abs_q16": 3408,
+            "max_abs_f": 0.052001953125,
+            "near_sat": 0
+          },
+          "layer_0": {
+            "max_abs_q16": 405845,
+            "max_abs_f": 6.1927032470703125,
+            "near_sat": 0
+          },
+          "layer_1": {
+            "max_abs_q16": 488228,
+            "max_abs_f": 7.44976806640625,
+            "near_sat": 0
+          },
+          "layer_2": {
+            "max_abs_q16": 45718541,
+            "max_abs_f": 697.6095733642578,
+            "near_sat": 0
+          },
+          "layer_3": {
+            "max_abs_q16": 101147535,
+            "max_abs_f": 1543.388900756836,
+            "near_sat": 0
+          },
+          "layer_4": {
+            "max_abs_q16": 101255723,
+            "max_abs_f": 1545.0397186279297,
+            "near_sat": 0
+          },
+          "layer_5": {
+            "max_abs_q16": 102930216,
+            "max_abs_f": 1570.5904541015625,
+            "near_sat": 0
+          },
+          "layer_6": {
+            "max_abs_q16": 102965387,
+            "max_abs_f": 1571.1271209716797,
+            "near_sat": 0
+          },
+          "layer_7": {
+            "max_abs_q16": 102992217,
+            "max_abs_f": 1571.5365142822266,
+            "near_sat": 0
+          },
+          "layer_8": {
+            "max_abs_q16": 103033998,
+            "max_abs_f": 1572.1740417480469,
+            "near_sat": 0
+          },
+          "layer_9": {
+            "max_abs_q16": 103066244,
+            "max_abs_f": 1572.6660766601562,
+            "near_sat": 0
+          },
+          "layer_10": {
+            "max_abs_q16": 103150586,
+            "max_abs_f": 1573.9530334472656,
+            "near_sat": 0
+          },
+          "layer_11": {
+            "max_abs_q16": 103214672,
+            "max_abs_f": 1574.930908203125,
+            "near_sat": 0
+          },
+          "layer_12": {
+            "max_abs_q16": 103276943,
+            "max_abs_f": 1575.881088256836,
+            "near_sat": 0
+          },
+          "layer_13": {
+            "max_abs_q16": 103312079,
+            "max_abs_f": 1576.417221069336,
+            "near_sat": 0
+          },
+          "layer_14": {
+            "max_abs_q16": 103388191,
+            "max_abs_f": 1577.578598022461,
+            "near_sat": 0
+          },
+          "layer_15": {
+            "max_abs_q16": 103514396,
+            "max_abs_f": 1579.5043334960938,
+            "near_sat": 0
+          },
+          "layer_16": {
+            "max_abs_q16": 103522660,
+            "max_abs_f": 1579.6304321289062,
+            "near_sat": 0
+          },
+          "layer_17": {
+            "max_abs_q16": 103547607,
+            "max_abs_f": 1580.0110931396484,
+            "near_sat": 0
+          },
+          "layer_18": {
+            "max_abs_q16": 103506861,
+            "max_abs_f": 1579.3893585205078,
+            "near_sat": 0
+          },
+          "layer_19": {
+            "max_abs_q16": 103408430,
+            "max_abs_f": 1577.8874206542969,
+            "near_sat": 0
+          },
+          "layer_20": {
+            "max_abs_q16": 103156197,
+            "max_abs_f": 1574.0386505126953,
+            "near_sat": 0
+          },
+          "layer_21": {
+            "max_abs_q16": 3454184,
+            "max_abs_f": 52.7066650390625,
+            "near_sat": 0
+          },
+          "layer_22": {
+            "max_abs_q16": 3950839,
+            "max_abs_f": 60.28501892089844,
+            "near_sat": 0
+          },
+          "layer_23": {
+            "max_abs_q16": 2649834,
+            "max_abs_f": 40.433258056640625,
+            "near_sat": 0
+          },
+          "final_norm": {
+            "max_abs_q16": 11926858,
+            "max_abs_f": 181.98941040039062,
+            "near_sat": 0
+          },
+          "logits": {
+            "max_abs_q16": 1264843,
+            "max_abs_f": 19.299972534179688,
+            "near_sat": 0
+          }
+        }
+      },
+      "latency_ms": {
+        "cpu_prefill_ms": 20503.7,
+        "gpu_prefill_ms": 33020.4,
+        "prefill_speedup_x": 0.62,
+        "cpu_avg_decode_ms": 3435.8,
+        "gpu_avg_decode_ms": 966.2,
+        "decode_avg_speedup_x": 3.56,
+        "cpu_median_decode_ms": 3291.6,
+        "gpu_median_decode_ms": 962.6,
+        "decode_median_speedup_x": 3.42,
+        "gpu_decode_per_step_ms": [
+          845.5,
+          1127.6,
+          991.2,
+          1039.9,
+          927.5,
+          1015.0,
+          970.6,
+          1109.9,
+          962.2,
+          754.6,
+          962.6,
+          960.4,
+          926.0,
+          978.6,
+          922.0
+        ],
+        "cpu_decode_per_step_ms": [
+          4860.9,
+          4348.0,
+          3514.8,
+          3204.8,
+          2922.7,
+          3012.5,
+          3073.7,
+          2904.3,
+          3402.4,
+          3291.6,
+          3310.2,
+          3278.1,
+          3262.5,
+          3360.5,
+          3790.5
+        ]
+      }
+    },
+    {
+      "id": "chat_arithmetic",
+      "prompt": "What is 2 + 2? Answer in one sentence.",
+      "chat": true,
+      "prompt_token_count": 21,
+      "prompt_token_ids": [
+        151644,
+        872,
+        198,
+        3838,
+        374,
+        220,
+        17,
+        488,
+        220,
+        17,
+        30,
+        21806,
+        304,
+        825,
+        11652,
+        13,
+        151645,
+        198,
+        151644,
+        77091,
+        198
+      ],
+      "max_new_tokens": 16,
+      "generated_token_count": 9,
+      "generated_token_ids": [
+        17,
+        488,
+        220,
+        17,
+        16819,
+        220,
+        19,
+        13,
+        151645
+      ],
+      "stopped_on_eos": true,
+      "generated_text": "2 + 2 equals 4.",
+      "generated_text_raw": "2 + 2 equals 4.<|im_end|>",
+      "first_step_logits_sha256": "0a2f5dbd8190791f21445c711cd5bebe5bf419f1bd557dd910e85e6a08195999",
+      "last_step_index": 8,
+      "last_step_logits_sha256": "798a78a2336c982b603da7d35a52a92ac98e4a8e81614d8a7115d919a9fe5035",
+      "parity": {
+        "exact_sha256_parity": true,
+        "tokens_match": true,
+        "layers_match": true,
+        "kv_cache_match": true,
+        "logits_match": true,
+        "steps_verified": 9,
+        "num_layers": 24,
+        "layer_hashes_checked": 243,
+        "kv_hashes_checked": 9,
+        "logits_hashes_checked": 9
+      },
+      "telemetry": {
+        "peak_layer": "layer_17",
+        "max_abs_q16": 93484520,
+        "max_abs_float": 1426.4606,
+        "pct_of_int32_max": 4.35,
+        "headroom_factor": 22.97,
+        "near_saturation_count": 0,
+        "clamped_weight_count": 0,
+        "prefill_per_layer": {
+          "emb": {
+            "max_abs_q16": 5760,
+            "max_abs_f": 0.087890625,
+            "near_sat": 0
+          },
+          "layer_0": {
+            "max_abs_q16": 202146,
+            "max_abs_f": 3.084503173828125,
+            "near_sat": 0
+          },
+          "layer_1": {
+            "max_abs_q16": 481392,
+            "max_abs_f": 7.345458984375,
+            "near_sat": 0
+          },
+          "layer_2": {
+            "max_abs_q16": 35262876,
+            "max_abs_f": 538.0687866210938,
+            "near_sat": 0
+          },
+          "layer_3": {
+            "max_abs_q16": 91074773,
+            "max_abs_f": 1389.6907501220703,
+            "near_sat": 0
+          },
+          "layer_4": {
+            "max_abs_q16": 91182875,
+            "max_abs_f": 1391.3402557373047,
+            "near_sat": 0
+          },
+          "layer_5": {
+            "max_abs_q16": 92864499,
+            "max_abs_f": 1416.9998016357422,
+            "near_sat": 0
+          },
+          "layer_6": {
+            "max_abs_q16": 92898279,
+            "max_abs_f": 1417.5152435302734,
+            "near_sat": 0
+          },
+          "layer_7": {
+            "max_abs_q16": 92924557,
+            "max_abs_f": 1417.9162139892578,
+            "near_sat": 0
+          },
+          "layer_8": {
+            "max_abs_q16": 92966010,
+            "max_abs_f": 1418.5487365722656,
+            "near_sat": 0
+          },
+          "layer_9": {
+            "max_abs_q16": 92997342,
+            "max_abs_f": 1419.0268249511719,
+            "near_sat": 0
+          },
+          "layer_10": {
+            "max_abs_q16": 93082156,
+            "max_abs_f": 1420.3209838867188,
+            "near_sat": 0
+          },
+          "layer_11": {
+            "max_abs_q16": 93147171,
+            "max_abs_f": 1421.3130340576172,
+            "near_sat": 0
+          },
+          "layer_12": {
+            "max_abs_q16": 93210233,
+            "max_abs_f": 1422.2752838134766,
+            "near_sat": 0
+          },
+          "layer_13": {
+            "max_abs_q16": 93246594,
+            "max_abs_f": 1422.8301086425781,
+            "near_sat": 0
+          },
+          "layer_14": {
+            "max_abs_q16": 93324758,
+            "max_abs_f": 1424.0227966308594,
+            "near_sat": 0
+          },
+          "layer_15": {
+            "max_abs_q16": 93452901,
+            "max_abs_f": 1425.9781036376953,
+            "near_sat": 0
+          },
+          "layer_16": {
+            "max_abs_q16": 93460122,
+            "max_abs_f": 1426.0882873535156,
+            "near_sat": 0
+          },
+          "layer_17": {
+            "max_abs_q16": 93484520,
+            "max_abs_f": 1426.4605712890625,
+            "near_sat": 0
+          },
+          "layer_18": {
+            "max_abs_q16": 93444697,
+            "max_abs_f": 1425.8529205322266,
+            "near_sat": 0
+          },
+          "layer_19": {
+            "max_abs_q16": 93356084,
+            "max_abs_f": 1424.5007934570312,
+            "near_sat": 0
+          },
+          "layer_20": {
+            "max_abs_q16": 93106826,
+            "max_abs_f": 1420.6974182128906,
+            "near_sat": 0
+          },
+          "layer_21": {
+            "max_abs_q16": 4639934,
+            "max_abs_f": 70.79977416992188,
+            "near_sat": 0
+          },
+          "layer_22": {
+            "max_abs_q16": 4581590,
+            "max_abs_f": 69.90951538085938,
+            "near_sat": 0
+          },
+          "layer_23": {
+            "max_abs_q16": 3493537,
+            "max_abs_f": 53.30714416503906,
+            "near_sat": 0
+          },
+          "final_norm": {
+            "max_abs_q16": 15628313,
+            "max_abs_f": 238.46913146972656,
+            "near_sat": 0
+          },
+          "logits": {
+            "max_abs_q16": 1560447,
+            "max_abs_f": 23.810531616210938,
+            "near_sat": 0
+          }
+        }
+      },
+      "latency_ms": {
+        "cpu_prefill_ms": 54663.4,
+        "gpu_prefill_ms": 26827.6,
+        "prefill_speedup_x": 2.04,
+        "cpu_avg_decode_ms": 3219.5,
+        "gpu_avg_decode_ms": 1042.1,
+        "decode_avg_speedup_x": 3.09,
+        "cpu_median_decode_ms": 3187.0,
+        "gpu_median_decode_ms": 1069.6,
+        "decode_median_speedup_x": 2.98,
+        "gpu_decode_per_step_ms": [
+          691.7,
+          724.5,
+          744.7,
+          1391.5,
+          1376.7,
+          1196.4,
+          1268.5,
+          942.8
+        ],
+        "cpu_decode_per_step_ms": [
+          2862.4,
+          3389.7,
+          3154.0,
+          3593.0,
+          3220.0,
+          3124.5,
+          2738.7,
+          3673.8
+        ]
+      }
+    }
+  ]
+}

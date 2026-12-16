@@ -129,10 +129,13 @@ class SpirvQ16RopeEmitter:
       x'_odd  = i32(((i64(x_even) * i64(sin[p, j]) + i64(x_odd) * i64(cos[p, j]) + 2^23) >> 24) & 0xFFFFFFFF)
     """
 
-    def __init__(self, local_size_x: int = 64) -> None:
+    def __init__(self, local_size_x: int = 64, layout: str = "adjacent") -> None:
         if local_size_x <= 0:
             raise ValueError("Workgroup local_size_x must be positive")
+        if layout not in ("adjacent", "half_split"):
+            raise ValueError(f"Unsupported RoPE layout: {layout!r} (expected 'adjacent' or 'half_split')")
         self.local_size_x = int(local_size_x)
+        self.layout = layout
         self._next_id = 1
 
     def alloc_id(self) -> int:
@@ -242,8 +245,15 @@ class SpirvQ16RopeEmitter:
         trig_base = emit_res(OP_I_MUL, t_u32, table_pos, half_dim)
         trig_idx = emit_res(OP_I_ADD, t_u32, trig_base, j)
 
-        even_idx = emit_res(OP_SHIFT_LEFT_LOGICAL, t_u32, pair_idx, c_u32_1)
-        odd_idx = emit_res(OP_I_ADD, t_u32, even_idx, c_u32_1)
+        if self.layout == "adjacent":
+            even_idx = emit_res(OP_SHIFT_LEFT_LOGICAL, t_u32, pair_idx, c_u32_1)
+            odd_idx = emit_res(OP_I_ADD, t_u32, even_idx, c_u32_1)
+        else:
+            # half_split (rotate_half): (x[..., j], x[..., j + half_dim])
+            row_half = emit_res(OP_I_MUL, t_u32, row_idx, half_dim)
+            row_base = emit_res(OP_SHIFT_LEFT_LOGICAL, t_u32, row_half, c_u32_1)
+            even_idx = emit_res(OP_I_ADD, t_u32, row_base, j)
+            odd_idx = emit_res(OP_I_ADD, t_u32, even_idx, half_dim)
 
         ptr_xe = emit_res(OP_ACCESS_CHAIN, t_ptr_ssbo_i32, v_ssbo_x, c_u32_0, even_idx)
         x_even = emit_res(OP_LOAD, t_i32, ptr_xe)

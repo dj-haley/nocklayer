@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from collections import OrderedDict
+from collections.abc import Callable
 import glob
 import math
 import os
 import sys
+from typing import Any
 import numpy as np
 
 
@@ -250,16 +253,19 @@ def _create_host_buffer(
     return buf, mem, alloc_bytes
 
 
-def _write_buffer(device: vk.VkDevice, mem: vk.VkDeviceMemory, data: bytes) -> None:
-    if not data:
+def _write_buffer(
+    device: vk.VkDevice, mem: vk.VkDeviceMemory, data: bytes | bytearray | memoryview
+) -> None:
+    nbytes = len(data)
+    if nbytes == 0:
         return
-    ptr = vk.vkMapMemory(device, mem, 0, len(data), 0)
+    ptr = vk.vkMapMemory(device, mem, 0, nbytes, 0)
     try:
         try:
             view = memoryview(ptr)
-            view[: len(data)] = data
+            view[:nbytes] = data
         except TypeError:
-            ffi_buf = vk.ffi.buffer(ptr, len(data))
+            ffi_buf = vk.ffi.buffer(ptr, nbytes)
             ffi_buf[:] = data
     finally:
         vk.vkUnmapMemory(device, mem)
@@ -279,6 +285,30 @@ def _read_buffer(device: vk.VkDevice, mem: vk.VkDeviceMemory, num_bytes: int) ->
         vk.vkUnmapMemory(device, mem)
 
 
+def _read_i32_buffer(
+    device: vk.VkDevice, mem: vk.VkDeviceMemory, shape: tuple[int, ...]
+) -> np.ndarray:
+    num_elems = 1
+    for d in shape:
+        num_elems *= int(d)
+    num_bytes = num_elems * 4
+    if num_bytes <= 0:
+        return np.zeros(shape, dtype="<i4")
+    ptr = vk.vkMapMemory(device, mem, 0, num_bytes, 0)
+    try:
+        try:
+            return np.frombuffer(memoryview(ptr)[:num_bytes], dtype="<i4").reshape(shape).copy()
+        except TypeError:
+            ffi_buf = vk.ffi.buffer(ptr, num_bytes)
+            return np.frombuffer(ffi_buf, dtype="<i4").reshape(shape).copy()
+    finally:
+        vk.vkUnmapMemory(device, mem)
+
+
+def _as_byte_view(arr: np.ndarray) -> memoryview:
+    return memoryview(np.ascontiguousarray(arr, dtype="<i4")).cast("B")
+
+
 class VulkanMatmulContext:
     """Reusable Vulkan compute context for deterministic Q16.16 matrix multiplication."""
 
@@ -288,10 +318,15 @@ class VulkanMatmulContext:
         device_idx: int = 0,
         local_size_x: int = 8,
         local_size_y: int = 8,
+        gemv_spv_words: np.ndarray | None = None,
+        gemv_local_size_x: int = 64,
+        max_b_cache_bytes: int | None = None,
     ) -> None:
         self.device_idx = int(device_idx)
         self.local_size_x = int(local_size_x)
         self.local_size_y = int(local_size_y)
+        self.gemv_local_size_x = int(gemv_local_size_x)
+        self._max_b_cache_bytes = None if max_b_cache_bytes is None else int(max_b_cache_bytes)
 
         spv_u32 = np.asarray(spv_words, dtype="<u4").ravel()
         spv_bytes = spv_u32.tobytes()
@@ -392,6 +427,31 @@ class VulkanMatmulContext:
             self.device, vk.VK_NULL_HANDLE, 1, [cp_info], None
         )[0]
 
+        self.gemv_shader_mod: vk.VkShaderModule | None = None
+        self.gemv_pipeline: vk.VkPipeline | None = None
+        if gemv_spv_words is not None:
+            gemv_bytes = np.asarray(gemv_spv_words, dtype="<u4").ravel().tobytes()
+            gemv_sm_info = vk.VkShaderModuleCreateInfo(
+                sType=vk.VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                codeSize=len(gemv_bytes),
+                pCode=gemv_bytes,
+            )
+            self.gemv_shader_mod = vk.vkCreateShaderModule(self.device, gemv_sm_info, None)
+            gemv_stage = vk.VkPipelineShaderStageCreateInfo(
+                sType=vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                stage=vk.VK_SHADER_STAGE_COMPUTE_BIT,
+                module=self.gemv_shader_mod,
+                pName="main",
+            )
+            gemv_cp_info = vk.VkComputePipelineCreateInfo(
+                sType=vk.VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                stage=gemv_stage,
+                layout=self.pipe_layout,
+            )
+            self.gemv_pipeline = vk.vkCreateComputePipelines(
+                self.device, vk.VK_NULL_HANDLE, 1, [gemv_cp_info], None
+            )[0]
+
         pool_size = vk.VkDescriptorPoolSize(
             type=vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
             descriptorCount=3,
@@ -403,18 +463,67 @@ class VulkanMatmulContext:
             pPoolSizes=[pool_size],
         )
         self.desc_pool = vk.vkCreateDescriptorPool(self.device, dp_info, None)
+        ds_alloc = vk.VkDescriptorSetAllocateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            descriptorPool=self.desc_pool,
+            descriptorSetCount=1,
+            pSetLayouts=[self.desc_set_layout],
+        )
+        self.desc_set = vk.vkAllocateDescriptorSets(self.device, ds_alloc)[0]
 
         cp_pool_info = vk.VkCommandPoolCreateInfo(
             sType=vk.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            flags=vk.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
             queueFamilyIndex=self.q_family,
         )
         self.cmd_pool = vk.vkCreateCommandPool(self.device, cp_pool_info, None)
+        cb_alloc = vk.VkCommandBufferAllocateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            commandPool=self.cmd_pool,
+            level=vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            commandBufferCount=1,
+        )
+        self.cmd_buf = vk.vkAllocateCommandBuffers(self.device, cb_alloc)[0]
+
+        self._cmd_begin_info = vk.VkCommandBufferBeginInfo(
+            sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            flags=vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+        )
+        self._host_to_compute_barriers = [
+            vk.VkMemoryBarrier(
+                sType=vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                srcAccessMask=vk.VK_ACCESS_HOST_WRITE_BIT,
+                dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT,
+            )
+        ]
+        self._compute_to_host_barriers = [
+            vk.VkMemoryBarrier(
+                sType=vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
+                dstAccessMask=vk.VK_ACCESS_HOST_READ_BIT,
+            )
+        ]
+        self._submit_infos = [
+            vk.VkSubmitInfo(
+                sType=vk.VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                commandBufferCount=1,
+                pCommandBuffers=[self.cmd_buf],
+            )
+        ]
+        self._dims_vals = vk.ffi.new("uint32_t[3]")
+        self._bound_descs: list[tuple[Any, int] | None] = [None, None, None]
 
         self._buffers: dict[str, tuple[vk.VkBuffer, vk.VkDeviceMemory, int] | None] = {
             "a": None,
             "b": None,
             "c": None,
         }
+        self._b_cache: OrderedDict[
+            Any, tuple[vk.VkBuffer, vk.VkDeviceMemory, int, tuple[int, int]]
+        ] = OrderedDict()
+        self._b_cache_bytes: int = 0
+        self.b_cache_hits: int = 0
+        self.b_cache_misses: int = 0
 
     def _ensure_buffer(
         self, key: str, req_bytes: int
@@ -426,132 +535,162 @@ class VulkanMatmulContext:
         if cur is not None:
             vk.vkDestroyBuffer(self.device, cur[0], None)
             vk.vkFreeMemory(self.device, cur[1], None)
+            binding_idx = {"a": 0, "b": 1, "c": 2}[key]
+            self._bound_descs[binding_idx] = None
         ssbo_usage = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
         created = _create_host_buffer(self.phys_dev, self.device, needed, ssbo_usage)
         self._buffers[key] = created
         return created
 
-    def run(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
-        a_i32 = np.asarray(a, dtype="<i4")
-        b_i32 = np.asarray(b, dtype="<i4")
-        if a_i32.ndim != 2 or b_i32.ndim != 2:
-            raise ValueError("A and B must be 2D matrices")
-        m, k = a_i32.shape
-        k2, n = b_i32.shape
-        if k != k2:
-            raise ValueError(f"Inner dimensions mismatch: A is ({m}, {k}), B is ({k2}, {n})")
-        if m == 0 or n == 0 or k == 0:
-            return np.zeros((m, n), dtype="<i4")
+    def preload_b(
+        self, key: Any, b: np.ndarray
+    ) -> tuple[vk.VkBuffer, vk.VkDeviceMemory, int, tuple[int, int]]:
+        """Upload a 2D <i4 weight matrix into a persistent Vulkan SSBO keyed by `key`."""
+        b_i32 = np.ascontiguousarray(b, dtype="<i4")
+        if b_i32.ndim != 2:
+            raise ValueError("B must be a 2D matrix")
+        shape = (int(b_i32.shape[0]), int(b_i32.shape[1]))
+        b_view = _as_byte_view(b_i32)
+        needed = max(len(b_view), 4)
 
-        a_bytes = a_i32.tobytes()
-        b_bytes = b_i32.tobytes()
-        c_bytes_len = m * n * 4
+        old = self._b_cache.pop(key, None)
+        if old is not None:
+            if self._bound_descs[1] == (old[0], old[2]):
+                self._bound_descs[1] = None
+            vk.vkDestroyBuffer(self.device, old[0], None)
+            vk.vkFreeMemory(self.device, old[1], None)
+            self._b_cache_bytes -= old[2]
 
-        buf_a, mem_a, range_a = self._ensure_buffer("a", len(a_bytes))
-        buf_b, mem_b, range_b = self._ensure_buffer("b", len(b_bytes))
-        buf_c, mem_c, range_c = self._ensure_buffer("c", c_bytes_len)
+        if self._max_b_cache_bytes is not None:
+            while self._b_cache and (self._b_cache_bytes + needed) > self._max_b_cache_bytes:
+                _, evicted = self._b_cache.popitem(last=False)
+                if self._bound_descs[1] == (evicted[0], evicted[2]):
+                    self._bound_descs[1] = None
+                vk.vkDestroyBuffer(self.device, evicted[0], None)
+                vk.vkFreeMemory(self.device, evicted[1], None)
+                self._b_cache_bytes -= evicted[2]
 
-        _write_buffer(self.device, mem_a, a_bytes)
-        _write_buffer(self.device, mem_b, b_bytes)
-        _write_buffer(self.device, mem_c, b"\x00" * max(c_bytes_len, 4))
-
-        vk.vkResetDescriptorPool(self.device, self.desc_pool, 0)
-        ds_alloc = vk.VkDescriptorSetAllocateInfo(
-            sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            descriptorPool=self.desc_pool,
-            descriptorSetCount=1,
-            pSetLayouts=[self.desc_set_layout],
+        buf_b, mem_b, range_b = _create_host_buffer(
+            self.phys_dev, self.device, needed, vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
         )
-        desc_set = vk.vkAllocateDescriptorSets(self.device, ds_alloc)[0]
+        _write_buffer(self.device, mem_b, b_view)
+        entry = (buf_b, mem_b, range_b, shape)
+        self._b_cache[key] = entry
+        self._b_cache_bytes += range_b
+        return entry
 
-        buf_infos = [
-            vk.VkDescriptorBufferInfo(buffer=b_handle, offset=0, range=buf_range)
-            for b_handle, buf_range in ((buf_a, range_a), (buf_b, range_b), (buf_c, range_c))
-        ]
-        writes = [
-            vk.VkWriteDescriptorSet(
-                sType=vk.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                dstSet=desc_set,
-                dstBinding=i,
-                dstArrayElement=0,
-                descriptorCount=1,
-                descriptorType=vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                pBufferInfo=[buf_infos[i]],
-            )
-            for i in range(3)
-        ]
-        vk.vkUpdateDescriptorSets(self.device, len(writes), writes, 0, None)
+    def clear_b_cache(self) -> None:
+        """Free all cached persistent B weight buffers."""
+        for buf_b, mem_b, _, _ in self._b_cache.values():
+            vk.vkDestroyBuffer(self.device, buf_b, None)
+            vk.vkFreeMemory(self.device, mem_b, None)
+        self._b_cache.clear()
+        self._b_cache_bytes = 0
+        self._bound_descs[1] = None
 
-        vk.vkResetCommandPool(self.device, self.cmd_pool, 0)
-        cb_alloc = vk.VkCommandBufferAllocateInfo(
-            sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-            commandPool=self.cmd_pool,
-            level=vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            commandBufferCount=1,
-        )
-        cmd_buf = vk.vkAllocateCommandBuffers(self.device, cb_alloc)[0]
+    def _update_descriptors_if_needed(
+        self,
+        buf_a: vk.VkBuffer,
+        range_a: int,
+        buf_b: vk.VkBuffer,
+        range_b: int,
+        buf_c: vk.VkBuffer,
+        range_c: int,
+    ) -> None:
+        desired = ((buf_a, range_a), (buf_b, range_b), (buf_c, range_c))
+        writes = []
+        buf_infos = []
+        for idx, pair in enumerate(desired):
+            if self._bound_descs[idx] != pair:
+                info = vk.VkDescriptorBufferInfo(buffer=pair[0], offset=0, range=pair[1])
+                buf_infos.append(info)
+                writes.append(
+                    vk.VkWriteDescriptorSet(
+                        sType=vk.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                        dstSet=self.desc_set,
+                        dstBinding=idx,
+                        dstArrayElement=0,
+                        descriptorCount=1,
+                        descriptorType=vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        pBufferInfo=[info],
+                    )
+                )
+                self._bound_descs[idx] = pair
+        if writes:
+            vk.vkUpdateDescriptorSets(self.device, len(writes), writes, 0, None)
 
-        begin_info = vk.VkCommandBufferBeginInfo(
-            sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-            flags=vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-        )
-        vk.vkBeginCommandBuffer(cmd_buf, begin_info)
+    def _dispatch(
+        self,
+        m: int,
+        k: int,
+        n: int,
+        buf_a: vk.VkBuffer,
+        range_a: int,
+        buf_b: vk.VkBuffer,
+        range_b: int,
+        buf_c: vk.VkBuffer,
+        mem_c: vk.VkDeviceMemory,
+        range_c: int,
+    ) -> np.ndarray:
+        self._update_descriptors_if_needed(buf_a, range_a, buf_b, range_b, buf_c, range_c)
 
-        host_to_compute_barrier = vk.VkMemoryBarrier(
-            sType=vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-            srcAccessMask=vk.VK_ACCESS_HOST_WRITE_BIT,
-            dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT,
-        )
+        cmd_buf = self.cmd_buf
+        vk.vkResetCommandBuffer(cmd_buf, 0)
+        vk.vkBeginCommandBuffer(cmd_buf, self._cmd_begin_info)
+
         vk.vkCmdPipelineBarrier(
             cmd_buf,
             vk.VK_PIPELINE_STAGE_HOST_BIT,
             vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             0,
             1,
-            [host_to_compute_barrier],
+            self._host_to_compute_barriers,
             0,
             None,
             0,
             None,
         )
 
-        vk.vkCmdBindPipeline(cmd_buf, vk.VK_PIPELINE_BIND_POINT_COMPUTE, self.pipeline)
+        use_gemv = m == 1 and self.gemv_pipeline is not None
+        active_pipe = self.gemv_pipeline if use_gemv else self.pipeline
+        vk.vkCmdBindPipeline(cmd_buf, vk.VK_PIPELINE_BIND_POINT_COMPUTE, active_pipe)
         vk.vkCmdBindDescriptorSets(
             cmd_buf,
             vk.VK_PIPELINE_BIND_POINT_COMPUTE,
             self.pipe_layout,
             0,
             1,
-            [desc_set],
+            [self.desc_set],
             0,
             None,
         )
-        dims_vals = vk.ffi.new("uint32_t[3]", [int(m), int(k), int(n)])
+        self._dims_vals[0] = int(m)
+        self._dims_vals[1] = int(k)
+        self._dims_vals[2] = int(n)
         vk.vkCmdPushConstants(
             cmd_buf,
             self.pipe_layout,
             vk.VK_SHADER_STAGE_COMPUTE_BIT,
             0,
             12,
-            dims_vals,
+            self._dims_vals,
         )
 
-        gx = max(1, math.ceil(n / self.local_size_x))
-        gy = max(1, math.ceil(m / self.local_size_y))
+        if use_gemv:
+            gx = max(1, (n + self.gemv_local_size_x - 1) // self.gemv_local_size_x)
+            gy = 1
+        else:
+            gx = max(1, (n + self.local_size_x - 1) // self.local_size_x)
+            gy = max(1, (m + self.local_size_y - 1) // self.local_size_y)
         vk.vkCmdDispatch(cmd_buf, gx, gy, 1)
 
-        compute_to_host_barrier = vk.VkMemoryBarrier(
-            sType=vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-            srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
-            dstAccessMask=vk.VK_ACCESS_HOST_READ_BIT,
-        )
         vk.vkCmdPipelineBarrier(
             cmd_buf,
             vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             vk.VK_PIPELINE_STAGE_HOST_BIT,
             0,
             1,
-            [compute_to_host_barrier],
+            self._compute_to_host_barriers,
             0,
             None,
             0,
@@ -559,21 +698,80 @@ class VulkanMatmulContext:
         )
 
         vk.vkEndCommandBuffer(cmd_buf)
-
-        submit_info = vk.VkSubmitInfo(
-            sType=vk.VK_STRUCTURE_TYPE_SUBMIT_INFO,
-            commandBufferCount=1,
-            pCommandBuffers=[cmd_buf],
-        )
-        vk.vkQueueSubmit(self.queue, 1, [submit_info], vk.VK_NULL_HANDLE)
+        vk.vkQueueSubmit(self.queue, 1, self._submit_infos, vk.VK_NULL_HANDLE)
         vk.vkQueueWaitIdle(self.queue)
 
-        raw_out = _read_buffer(self.device, mem_c, c_bytes_len)
-        return np.frombuffer(raw_out, dtype="<i4").reshape((m, n)).copy()
+        return _read_i32_buffer(self.device, mem_c, (m, n))
+
+    def run(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        a_i32 = np.ascontiguousarray(a, dtype="<i4")
+        b_i32 = np.ascontiguousarray(b, dtype="<i4")
+        if a_i32.ndim != 2 or b_i32.ndim != 2:
+            raise ValueError("A and B must be 2D matrices")
+        m, k = int(a_i32.shape[0]), int(a_i32.shape[1])
+        k2, n = int(b_i32.shape[0]), int(b_i32.shape[1])
+        if k != k2:
+            raise ValueError(f"Inner dimensions mismatch: A is ({m}, {k}), B is ({k2}, {n})")
+        if m == 0 or n == 0 or k == 0:
+            return np.zeros((m, n), dtype="<i4")
+
+        a_view = _as_byte_view(a_i32)
+        b_view = _as_byte_view(b_i32)
+        c_bytes_len = m * n * 4
+
+        buf_a, mem_a, range_a = self._ensure_buffer("a", len(a_view))
+        buf_b, mem_b, range_b = self._ensure_buffer("b", len(b_view))
+        buf_c, mem_c, range_c = self._ensure_buffer("c", c_bytes_len)
+
+        _write_buffer(self.device, mem_a, a_view)
+        _write_buffer(self.device, mem_b, b_view)
+
+        return self._dispatch(m, k, n, buf_a, range_a, buf_b, range_b, buf_c, mem_c, range_c)
+
+    def run_cached_b(
+        self,
+        a: np.ndarray,
+        b_key: Any,
+        b_shape: tuple[int, int],
+        b_provider: Callable[[], np.ndarray],
+    ) -> np.ndarray:
+        """Run matmul reusing a cached Vulkan SSBO for B, lazily uploading via `b_provider` on miss."""
+        a_i32 = np.ascontiguousarray(a, dtype="<i4")
+        if a_i32.ndim != 2:
+            raise ValueError("A must be a 2D matrix")
+        m, k = int(a_i32.shape[0]), int(a_i32.shape[1])
+        k2, n = int(b_shape[0]), int(b_shape[1])
+        if k != k2:
+            raise ValueError(f"Inner dimensions mismatch: A is ({m}, {k}), B is ({k2}, {n})")
+        if m == 0 or n == 0 or k == 0:
+            return np.zeros((m, n), dtype="<i4")
+
+        entry = self._b_cache.get(b_key)
+        if entry is not None and entry[3] == (k2, n):
+            self._b_cache.move_to_end(b_key)
+            self.b_cache_hits += 1
+            buf_b, _, range_b, _ = entry
+        else:
+            self.b_cache_misses += 1
+            b_arr = b_provider()
+            b_nbytes = max(int(b_arr.size) * 4, 4)
+            if self._max_b_cache_bytes is not None and b_nbytes > self._max_b_cache_bytes:
+                return self.run(a_i32, b_arr)
+            buf_b, _, range_b, _ = self.preload_b(b_key, b_arr)
+
+        a_view = _as_byte_view(a_i32)
+        c_bytes_len = m * n * 4
+        buf_a, mem_a, range_a = self._ensure_buffer("a", len(a_view))
+        buf_c, mem_c, range_c = self._ensure_buffer("c", c_bytes_len)
+        _write_buffer(self.device, mem_a, a_view)
+
+        return self._dispatch(m, k, n, buf_a, range_a, buf_b, range_b, buf_c, mem_c, range_c)
 
     def close(self) -> None:
         if getattr(self, "device", None) is not None:
             vk.vkDeviceWaitIdle(self.device)
+            if hasattr(self, "_b_cache"):
+                self.clear_b_cache()
             for key in ("a", "b", "c"):
                 cur = self._buffers.get(key)
                 if cur is not None:
@@ -586,6 +784,12 @@ class VulkanMatmulContext:
             if getattr(self, "desc_pool", None) is not None:
                 vk.vkDestroyDescriptorPool(self.device, self.desc_pool, None)
                 self.desc_pool = None
+            if getattr(self, "gemv_pipeline", None) is not None:
+                vk.vkDestroyPipeline(self.device, self.gemv_pipeline, None)
+                self.gemv_pipeline = None
+            if getattr(self, "gemv_shader_mod", None) is not None:
+                vk.vkDestroyShaderModule(self.device, self.gemv_shader_mod, None)
+                self.gemv_shader_mod = None
             if getattr(self, "pipeline", None) is not None:
                 vk.vkDestroyPipeline(self.device, self.pipeline, None)
                 self.pipeline = None

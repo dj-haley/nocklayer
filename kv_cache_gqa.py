@@ -25,6 +25,9 @@ class DecoderConfig:
     max_seq_len: int = 128
     mlp_act: str = "silu"
     eps_q32: int = DEFAULT_EPS_Q32
+    rope_theta: float = 10000.0
+    rope_layout: str = "adjacent"
+    tie_word_embeddings: bool = False
 
     @property
     def group_size(self) -> int:
@@ -51,6 +54,12 @@ class DecoderConfig:
             raise ValueError(f"head_dim must be positive and even for RoPE, got {self.head_dim}")
         if self.mlp_act not in ("silu", "gelu"):
             raise ValueError(f"Unsupported mlp_act: {self.mlp_act!r}")
+        if self.rope_theta <= 0.0:
+            raise ValueError(f"rope_theta must be positive, got {self.rope_theta}")
+        if self.rope_layout not in ("adjacent", "half_split"):
+            raise ValueError(
+                f"Unsupported rope_layout: {self.rope_layout!r} (expected 'adjacent' or 'half_split')"
+            )
 
 
 class KVCache:
@@ -159,6 +168,8 @@ def build_causal_mask(q_len: int, kv_len: int, pos_offset: int) -> np.ndarray:
 def build_multilayer_gqa_weights(
     cfg: DecoderConfig,
     seed: int = 2026,
+    *,
+    with_qkv_bias: bool = False,
 ) -> dict[str, Any]:
     """Generates deterministic Q16.16 weights and Q7.24 RoPE tables for a multi-layer GQA decoder."""
     cfg.validate()
@@ -172,32 +183,39 @@ def build_multilayer_gqa_weights(
     def rand_q16(shape: tuple[int, ...], std: float) -> np.ndarray:
         return quantize_q16(rng.normal(0.0, std, size=shape))
 
-    cos_q24, sin_q24 = build_rope_tables_q24(cfg.max_seq_len, cfg.head_dim)
+    cos_q24, sin_q24 = build_rope_tables_q24(
+        cfg.max_seq_len, cfg.head_dim, base=cfg.rope_theta
+    )
 
     layers: list[dict[str, np.ndarray]] = []
     for _ in range(cfg.num_layers):
-        layers.append(
-            {
-                "attn_norm_g": quantize_q16(rng.uniform(0.85, 1.15, size=(cfg.d_model,))),
-                "wq": rand_q16((cfg.d_model, cfg.q_dim), std=proj_std),
-                "wk": rand_q16((cfg.d_model, cfg.kv_dim), std=proj_std),
-                "wv": rand_q16((cfg.d_model, cfg.kv_dim), std=proj_std),
-                "wo": rand_q16((cfg.q_dim, cfg.d_model), std=o_std * resid_scale),
-                "mlp_norm_g": quantize_q16(rng.uniform(0.85, 1.15, size=(cfg.d_model,))),
-                "w_gate": rand_q16((cfg.d_model, cfg.d_ff), std=proj_std),
-                "w_up": rand_q16((cfg.d_model, cfg.d_ff), std=proj_std),
-                "w_down": rand_q16((cfg.d_ff, cfg.d_model), std=ff_std * resid_scale),
-            }
-        )
+        lw: dict[str, np.ndarray] = {
+            "attn_norm_g": quantize_q16(rng.uniform(0.85, 1.15, size=(cfg.d_model,))),
+            "wq": rand_q16((cfg.d_model, cfg.q_dim), std=proj_std),
+            "wk": rand_q16((cfg.d_model, cfg.kv_dim), std=proj_std),
+            "wv": rand_q16((cfg.d_model, cfg.kv_dim), std=proj_std),
+            "wo": rand_q16((cfg.q_dim, cfg.d_model), std=o_std * resid_scale),
+            "mlp_norm_g": quantize_q16(rng.uniform(0.85, 1.15, size=(cfg.d_model,))),
+            "w_gate": rand_q16((cfg.d_model, cfg.d_ff), std=proj_std),
+            "w_up": rand_q16((cfg.d_model, cfg.d_ff), std=proj_std),
+            "w_down": rand_q16((cfg.d_ff, cfg.d_model), std=ff_std * resid_scale),
+        }
+        if with_qkv_bias:
+            lw["bq"] = rand_q16((cfg.q_dim,), std=0.05)
+            lw["bk"] = rand_q16((cfg.kv_dim,), std=0.05)
+            lw["bv"] = rand_q16((cfg.kv_dim,), std=0.05)
+        layers.append(lw)
 
-    return {
+    weights: dict[str, Any] = {
         "tok_emb": rand_q16((cfg.vocab_size, cfg.d_model), std=0.5),
         "layers": layers,
         "final_norm_g": quantize_q16(rng.uniform(0.85, 1.15, size=(cfg.d_model,))),
-        "w_vocab": rand_q16((cfg.d_model, cfg.vocab_size), std=proj_std),
         "cos_q24": cos_q24,
         "sin_q24": sin_q24,
     }
+    if not cfg.tie_word_embeddings:
+        weights["w_vocab"] = rand_q16((cfg.d_model, cfg.vocab_size), std=proj_std)
+    return weights
 
 
 __all__ = [

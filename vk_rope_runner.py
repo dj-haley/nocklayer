@@ -5,10 +5,11 @@ import numpy as np
 
 from emit_q16_rope_spv import build_rope_tables_q24
 from vk_matmul_runner import (
+    _as_byte_view,
     _create_host_buffer,
     _create_instance,
     _find_compute_queue_family,
-    _read_buffer,
+    _read_i32_buffer,
     _write_buffer,
     enumerate_gpus,
     resolve_device,
@@ -139,12 +140,54 @@ class VulkanRopeContext:
             pPoolSizes=[pool_size],
         )
         self.desc_pool = vk.vkCreateDescriptorPool(self.device, dp_info, None)
+        ds_alloc = vk.VkDescriptorSetAllocateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            descriptorPool=self.desc_pool,
+            descriptorSetCount=1,
+            pSetLayouts=[self.desc_set_layout],
+        )
+        self.desc_set = vk.vkAllocateDescriptorSets(self.device, ds_alloc)[0]
 
         cp_pool_info = vk.VkCommandPoolCreateInfo(
             sType=vk.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            flags=vk.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
             queueFamilyIndex=self.q_family,
         )
         self.cmd_pool = vk.vkCreateCommandPool(self.device, cp_pool_info, None)
+        cb_alloc = vk.VkCommandBufferAllocateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            commandPool=self.cmd_pool,
+            level=vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            commandBufferCount=1,
+        )
+        self.cmd_buf = vk.vkAllocateCommandBuffers(self.device, cb_alloc)[0]
+        self._cmd_begin_info = vk.VkCommandBufferBeginInfo(
+            sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            flags=vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+        )
+        self._host_to_compute_barriers = [
+            vk.VkMemoryBarrier(
+                sType=vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                srcAccessMask=vk.VK_ACCESS_HOST_WRITE_BIT,
+                dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT,
+            )
+        ]
+        self._compute_to_host_barriers = [
+            vk.VkMemoryBarrier(
+                sType=vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
+                dstAccessMask=vk.VK_ACCESS_HOST_READ_BIT,
+            )
+        ]
+        self._submit_infos = [
+            vk.VkSubmitInfo(
+                sType=vk.VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                commandBufferCount=1,
+                pCommandBuffers=[self.cmd_buf],
+            )
+        ]
+        self._dims_vals = vk.ffi.new("uint32_t[4]")
+        self._bound_descs: list[tuple[object, int] | None] = [None, None, None, None]
 
         self._buffers: dict[str, tuple[vk.VkBuffer, vk.VkDeviceMemory, int] | None] = {
             "x": None,
@@ -163,6 +206,7 @@ class VulkanRopeContext:
         if cur is not None:
             vk.vkDestroyBuffer(self.device, cur[0], None)
             vk.vkFreeMemory(self.device, cur[1], None)
+            self._bound_descs[{"x": 0, "cos": 1, "sin": 2, "y": 3}[key]] = None
         ssbo_usage = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
         created = _create_host_buffer(self.phys_dev, self.device, needed, ssbo_usage)
         self._buffers[key] = created
@@ -175,7 +219,7 @@ class VulkanRopeContext:
         sin_q24: np.ndarray,
         pos_offset: int = 0,
     ) -> np.ndarray:
-        x_i32 = np.asarray(x, dtype="<i4")
+        x_i32 = np.ascontiguousarray(x, dtype="<i4")
         if x_i32.ndim not in (2, 3):
             raise ValueError(
                 f"Expected 2D (seq_len, head_dim) or 3D (batch_heads, seq_len, head_dim), got {x_i32.shape}"
@@ -191,8 +235,8 @@ class VulkanRopeContext:
             raise ValueError(f"pos_offset must be non-negative, got {pos_offset}")
 
         half_dim = head_dim // 2
-        cos_i32 = np.asarray(cos_q24, dtype="<i4")
-        sin_i32 = np.asarray(sin_q24, dtype="<i4")
+        cos_i32 = np.ascontiguousarray(cos_q24, dtype="<i4")
+        sin_i32 = np.ascontiguousarray(sin_q24, dtype="<i4")
         if cos_i32.ndim != 2 or sin_i32.ndim != 2 or cos_i32.shape != sin_i32.shape:
             raise ValueError(
                 f"cos_q24 and sin_q24 must be 2D with matching shapes, got {cos_i32.shape} vs {sin_i32.shape}"
@@ -210,80 +254,53 @@ class VulkanRopeContext:
             return np.zeros(x_i32.shape, dtype="<i4")
 
         total_pairs = batch_heads * seq_len * half_dim
-        x_bytes = x_i32.tobytes()
-        cos_bytes = cos_i32.tobytes()
-        sin_bytes = sin_i32.tobytes()
-        y_bytes_len = len(x_bytes)
+        x_view = _as_byte_view(x_i32)
+        cos_view = _as_byte_view(cos_i32)
+        sin_view = _as_byte_view(sin_i32)
+        y_bytes_len = len(x_view)
 
-        buf_x, mem_x, range_x = self._ensure_buffer("x", len(x_bytes))
-        buf_c, mem_c, range_c = self._ensure_buffer("cos", len(cos_bytes))
-        buf_s, mem_s, range_s = self._ensure_buffer("sin", len(sin_bytes))
+        buf_x, mem_x, range_x = self._ensure_buffer("x", len(x_view))
+        buf_c, mem_c, range_c = self._ensure_buffer("cos", len(cos_view))
+        buf_s, mem_s, range_s = self._ensure_buffer("sin", len(sin_view))
         buf_y, mem_y, range_y = self._ensure_buffer("y", y_bytes_len)
 
-        _write_buffer(self.device, mem_x, x_bytes)
-        _write_buffer(self.device, mem_c, cos_bytes)
-        _write_buffer(self.device, mem_s, sin_bytes)
-        _write_buffer(self.device, mem_y, b"\x00" * max(y_bytes_len, 4))
+        _write_buffer(self.device, mem_x, x_view)
+        _write_buffer(self.device, mem_c, cos_view)
+        _write_buffer(self.device, mem_s, sin_view)
 
-        vk.vkResetDescriptorPool(self.device, self.desc_pool, 0)
-        ds_alloc = vk.VkDescriptorSetAllocateInfo(
-            sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            descriptorPool=self.desc_pool,
-            descriptorSetCount=1,
-            pSetLayouts=[self.desc_set_layout],
-        )
-        desc_set = vk.vkAllocateDescriptorSets(self.device, ds_alloc)[0]
+        desired = ((buf_x, range_x), (buf_c, range_c), (buf_s, range_s), (buf_y, range_y))
+        writes = []
+        buf_infos = []
+        for idx, pair in enumerate(desired):
+            if self._bound_descs[idx] != pair:
+                info = vk.VkDescriptorBufferInfo(buffer=pair[0], offset=0, range=pair[1])
+                buf_infos.append(info)
+                writes.append(
+                    vk.VkWriteDescriptorSet(
+                        sType=vk.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                        dstSet=self.desc_set,
+                        dstBinding=idx,
+                        dstArrayElement=0,
+                        descriptorCount=1,
+                        descriptorType=vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        pBufferInfo=[info],
+                    )
+                )
+                self._bound_descs[idx] = pair
+        if writes:
+            vk.vkUpdateDescriptorSets(self.device, len(writes), writes, 0, None)
 
-        buf_infos = [
-            vk.VkDescriptorBufferInfo(buffer=b_handle, offset=0, range=buf_range)
-            for b_handle, buf_range in (
-                (buf_x, range_x),
-                (buf_c, range_c),
-                (buf_s, range_s),
-                (buf_y, range_y),
-            )
-        ]
-        writes = [
-            vk.VkWriteDescriptorSet(
-                sType=vk.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                dstSet=desc_set,
-                dstBinding=i,
-                dstArrayElement=0,
-                descriptorCount=1,
-                descriptorType=vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                pBufferInfo=[buf_infos[i]],
-            )
-            for i in range(4)
-        ]
-        vk.vkUpdateDescriptorSets(self.device, len(writes), writes, 0, None)
+        cmd_buf = self.cmd_buf
+        vk.vkResetCommandBuffer(cmd_buf, 0)
+        vk.vkBeginCommandBuffer(cmd_buf, self._cmd_begin_info)
 
-        vk.vkResetCommandPool(self.device, self.cmd_pool, 0)
-        cb_alloc = vk.VkCommandBufferAllocateInfo(
-            sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-            commandPool=self.cmd_pool,
-            level=vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            commandBufferCount=1,
-        )
-        cmd_buf = vk.vkAllocateCommandBuffers(self.device, cb_alloc)[0]
-
-        begin_info = vk.VkCommandBufferBeginInfo(
-            sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-            flags=vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-        )
-        vk.vkBeginCommandBuffer(cmd_buf, begin_info)
-
-        host_to_compute_barrier = vk.VkMemoryBarrier(
-            sType=vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-            srcAccessMask=vk.VK_ACCESS_HOST_WRITE_BIT,
-            dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT,
-        )
         vk.vkCmdPipelineBarrier(
             cmd_buf,
             vk.VK_PIPELINE_STAGE_HOST_BIT,
             vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             0,
             1,
-            [host_to_compute_barrier],
+            self._host_to_compute_barriers,
             0,
             None,
             0,
@@ -297,37 +314,33 @@ class VulkanRopeContext:
             self.pipe_layout,
             0,
             1,
-            [desc_set],
+            [self.desc_set],
             0,
             None,
         )
-        dims_vals = vk.ffi.new(
-            "uint32_t[4]", [total_pairs, seq_len, half_dim, int(pos_offset)]
-        )
+        self._dims_vals[0] = total_pairs
+        self._dims_vals[1] = seq_len
+        self._dims_vals[2] = half_dim
+        self._dims_vals[3] = int(pos_offset)
         vk.vkCmdPushConstants(
             cmd_buf,
             self.pipe_layout,
             vk.VK_SHADER_STAGE_COMPUTE_BIT,
             0,
             16,
-            dims_vals,
+            self._dims_vals,
         )
 
-        gx = max(1, math.ceil(total_pairs / self.local_size_x))
+        gx = max(1, (total_pairs + self.local_size_x - 1) // self.local_size_x)
         vk.vkCmdDispatch(cmd_buf, gx, 1, 1)
 
-        compute_to_host_barrier = vk.VkMemoryBarrier(
-            sType=vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-            srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
-            dstAccessMask=vk.VK_ACCESS_HOST_READ_BIT,
-        )
         vk.vkCmdPipelineBarrier(
             cmd_buf,
             vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             vk.VK_PIPELINE_STAGE_HOST_BIT,
             0,
             1,
-            [compute_to_host_barrier],
+            self._compute_to_host_barriers,
             0,
             None,
             0,
@@ -335,17 +348,10 @@ class VulkanRopeContext:
         )
 
         vk.vkEndCommandBuffer(cmd_buf)
-
-        submit_info = vk.VkSubmitInfo(
-            sType=vk.VK_STRUCTURE_TYPE_SUBMIT_INFO,
-            commandBufferCount=1,
-            pCommandBuffers=[cmd_buf],
-        )
-        vk.vkQueueSubmit(self.queue, 1, [submit_info], vk.VK_NULL_HANDLE)
+        vk.vkQueueSubmit(self.queue, 1, self._submit_infos, vk.VK_NULL_HANDLE)
         vk.vkQueueWaitIdle(self.queue)
 
-        raw_out = _read_buffer(self.device, mem_y, y_bytes_len)
-        return np.frombuffer(raw_out, dtype="<i4").reshape(x_i32.shape).copy()
+        return _read_i32_buffer(self.device, mem_y, x_i32.shape)
 
     def close(self) -> None:
         if getattr(self, "device", None) is not None:
