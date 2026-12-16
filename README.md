@@ -6,9 +6,7 @@ I’m going to break down why I chose the architecture I did for this project. L
 
 What is Nock? It’s unsigned integers and pairs of them built into binary trees. Those representations are both code and data. Nock has operations (opcodes) that are deterministic math, of which there are no non-deterministic loopholes. There are 12 opcodes total (indexed 0-11), one of which (11) allows you to push heavy math down to lower-level languages (such as SPIR-V, more on this later) so that the math is performed faster. But, it still has to give back the exact same deterministic result the Nock code would. This is called a jet.
 
-Nock acts as the contract and dispatch layer for matrix multiplications, with parity checks verifying the results. Since most of training and inference is matrix multiplication (or at least a great place to start), I picked matrix multiplication as the initial jet to push down to a lower-level language for speed. Doing that purely in Nock would be way too slow, especially since Nock purposefully only increments by 1. Without opcode 11, building matrix multiplication out of that would be painfully slow.
-
-> [AUTHOR NOTE: Update if desired — Nock opcode 11 now dispatches all 8 forward transformer operators (`matmul` + M=1 GEMV, `rmsnorm`, `softmax`, `rope`, `silu`, `gelu`, `add`, and `mul`), not just matrix multiplication.]
+~~[REMOVED: Nock acts as the contract and dispatch layer for matrix multiplications, with parity checks verifying the results.]~~ **[ADDED]** Nock acts as the contract and dispatch layer for all 11 transformer operations — 8 forward (`matmul`, `rmsnorm`, `softmax`, `rope`, `silu`, `gelu`, `add`, `mul`) and 3 backward (`silu_bwd`, `softmax_bwd`, `rmsnorm_bwd`) — with parity checks verifying every result. Since most of training and inference is matrix multiplication (or at least a great place to start), I picked matrix multiplication as the initial jet to push down to a lower-level language for speed. Doing that purely in Nock would be way too slow, especially since Nock purposefully only increments by 1. Without opcode 11, building matrix multiplication out of that would be painfully slow.
 
 So if I’m sending matrix multiplication downstream, what is the rest of Nock doing? It’s acting as the exact fixed-point Q16.16 (32-bit) math contract. That matters because floating-point math is where cross-GPU drift comes from. Down at the hardware level, GPUs already do 32-bit math all day long, and Q16.16 is just a 32-bit fixed-point number built out of those exact hardware operations. Both fixed-point and floating-point are just different ways of using the hardware's math units, and fixed-point keeps the numbers locked down.
 
@@ -20,66 +18,27 @@ SPIR-V is an open-source intermediate language that most GPUs support (like NVID
 
 So to pull back and look at the whole stack: a matrix multiplication is packed into Nock, sent down to SPIR-V to do the math deterministically, and verified against the fixed-point rules across devices. That’s it.
 
-If you want to see how this works under the hood, the prototype and cross-GPU parity checks are in the repo. More specifically, run `verify_cross_gpu.py` and `decoder_1block_parity.py`. The first script runs basic matrix multiplication operations and hashes the output across CPUs and GPUs (whatever it detects on your computer), and the second hashes each step of a 1-block decoder and checks it across CPUs and GPUs. You’ll see that the hashes match across the devices, which means determinism. There’s optimizations that could be made in different languages, but I figured Python is the easiest to follow for both Nock and SPIR-V understanding.
+If you want to see how this works under the hood, the prototype and cross-GPU parity checks are in the repo. More specifically, run `verify_cross_gpu.py` and `decoder_1block_parity.py`. The first script runs basic matrix multiplication operations and hashes the output across CPUs and GPUs (whatever it detects on your computer), and the second hashes each step of a 1-block decoder and checks it across CPUs and GPUs. You’ll see that the hashes match across the devices, which means determinism. **[ADDED]** From there, you can run `decoder_gqa_kv.py` to check a multi-layer Grouped-Query Attention decoder with a KV cache, `run_qwen_q16.py` to run a real pretrained `Qwen/Qwen2.5-0.5B-Instruct` checkpoint end-to-end with CPU and GPU SHA-256 parity checks, or `train_small_lm.py` to train a small GQA language model from scratch on TinyShakespeare and compare deterministic Q16.16 perplexity directly against Float64. There’s optimizations that could be made in different languages, but I figured Python is the easiest to follow for both Nock and SPIR-V understanding.
 
-> [AUTHOR NOTE: Update if desired — `decoder_1block_parity.py` now wires all 8 real Q16.16 operator jets (replacing the earlier toy stand-ins), and the repo also includes `decoder_gqa_kv.py` (multi-layer GQA + KV cache) and `run_qwen_q16.py` (full 24-layer `Qwen/Qwen2.5-0.5B-Instruct` inference with CPU ↔ GPU SHA-256 parity).]
+> **[ADDED]** Once matrix multiplication was working, the next step was building out the full transformer forward and backward stack under the exact same rules. All 11 jetted operators (8 forward + 3 backward) are implemented in pure-integer SPIR-V 1.3 (`OpCapability Shader` only — no floating-point instructions and no `Int64` hardware dependency) and validated with `spirv-val --target-env vulkan1.2`. Every operator shares the same Q16.16 (`65,536`) contract across the Python spec, CPU jet, and Vulkan GPU, using explicit multi-word 32-bit integer math (`OpSMulExtended`, `OpUMulExtended`, `OpIAddCarry`, `OpISubBorrow`) and round-half-up shifts (`+ 0x8000 >> 16`). On the forward pass, each op has its own 4-byte Nock opcode 11 tag: `MATM` (`matmul`, plus a `64×1` M=1 GEMV shader for single-token decode), `RMSN` (`rmsnorm` with integer `isqrt`, an `eps_q32 >= 1` guard, and optional `gamma`), `SOFT` (`softmax` via range reduction, an embedded exp2 lookup table, and linear interpolation), `ROPE` (`rope` with Q7.24 trig tables supporting both `adjacent` and HuggingFace `half_split` layouts), `SILU` and `GELU` (fixed-point LUT/interpolated activations), `ADDQ` (residual add), and `MULQ` (element-wise multiply). For the backward pass, `matmul`, `rope` (called with `-sin_q24`, the exact rotation transpose), `add`, and `mul` are reused directly, so training only needed 3 additional backward kernels: `SLBW` (`silu_bwd`), `SMBW` (`softmax_bwd`), and `RMBW` (`rmsnorm_bwd`, computing both `dx` and `dgamma` in a single command buffer using the exact same `isqrt` contract as forward RMSNorm).
 
-Now, where do we go from here? There’s still operations like softmax, layer/RMS norm, etc. that need to be jetted so that multi-billion parameter models can actually be ran. I have basic speed benchmarks in the repo (in Python though, not exactly optimized), but there’s no way to really tell what the tradeoffs in speed are for this determinism until you’ve optimized and ran a larger model. There’s distributed systems work that needs to be done to allow for cross-vendor centralized and decentralized compute, both training and inference. But the pieces are there, and I believe this is the MVP of proving these larger initiatives are possible.
+> **[ADDED]** Moving from toy matrices to a real half-billion parameter model immediately exposed the bottlenecks, and I had to fix them without breaking Nock as the contract. Packing big tensors into Nock atoms via Python big ints was way too slow, so I added vectorized `np.uint64` limb packing directly on `NockArena` (`atom_from_i32_array` / `atom_to_i32_array`), keeping the exact canonical Nock atom format while running 3,552× faster on an `896 × 4864` weight matrix (`0.72 ms` to pack, `1.31 ms` to unpack). Instead of repacking weights every token, `NockArena` now packs weights once at startup and uses `checkpoint()` / `restore()` to wipe ephemeral activations after each step. On the Vulkan side, `VulkanMatmulContext` caches immutable weight buffers on the GPU keyed by their Nock arena ref (`1,884.3 MB` resident, hitting 100% cache hits during decode — 2,535 hits vs. 169 misses across 16 generated tokens), reuses pre-allocated command buffers and descriptor sets across all 8 runners with zero-copy `memoryview` transfers, and automatically switches to the `64×1` GEMV shader when `M = 1`. Every single op still goes through Nock opcode 11 against canonical arena refs, so Nock stays the exact deterministic contract while the GPU does the heavy lifting.
 
-> [AUTHOR NOTE: Update if desired — softmax, RMSNorm, RoPE, SiLU, GELU, residual add, and element-wise multiply are now all jetted in pure-integer SPIR-V 1.3 and verified end-to-end on real pretrained `Qwen/Qwen2.5-0.5B-Instruct` (24 layers, 494M params) with 100% CPU ↔ GPU SHA-256 parity. See the drafting cheat-sheets below for exact numbers.]
+> **[ADDED]** To prove this works on real weights and not just synthetic tests, I ran `Qwen/Qwen2.5-0.5B-Instruct` (24 layers, 494,032,768 parameters, `1.84 GiB` in Q16.16, GQA 14/2, `head_dim=64`, `d_model=896`, `d_ff=4864`, `vocab=151,936`, Q/K/V biases, `rope_theta=1e6`, `half_split` RoPE, `rms_norm_eps=1e-6`, tied embeddings) on an Apple A18 Pro with 8 GB of unified memory (`hf_qwen_loader.py` decodes BF16 `safetensors` in pure NumPy with no PyTorch or Transformers required, loading in `7.49 s` with 0 clamped weights and `max |w| = 214.0`; peak process RSS stayed at `3,946.5 MB` even when running both CPU and GPU back-to-back). On `"The capital of France is"` (16 new tokens), it generated `" Paris. It is the largest city in Europe and the third largest city in the"` with 100% CPU ↔ GPU SHA-256 parity across all 16 steps (432 layer hashes, 16 KV cache hashes, and 16 logits hashes — step 0 `dae7860b2815...`, step 15 `adc0c1b60027...`). On a chat-formatted prompt `"What is 2 + 2? Answer in one sentence."`, it replied `"2 + 2 equals 4."` and stopped cleanly on EOS `<|im_end|>`, again with 100% CPU ↔ GPU SHA-256 parity across all 9 steps (243 layer hashes, step 0 `0a2f5dbd8190...`, step 8 `798a78a2336c...`). Across both runs there were 0 overflows and 0 near-saturation elements — the residual stream peaked at `layer_17` at `1580.01` (`4.82%` of `INT32_MAX`, leaving over 20× headroom). On latency, the Apple A18 Pro GPU ran decode at `966.2 ms/tok` average (`754.6 ms` min) vs. `3,435.8 ms/tok` on CPU (3.56× faster) on the completion prompt, and `26.83 s` vs. `54.66 s` prefill (2.04× faster) and `1,042.1 ms/tok` vs. `3,219.5 ms/tok` decode (3.09× faster, `691.7 ms` min) on the 21-token chat prompt.
 
-### [DRAFT IN YOUR OWN WORDS: Full 8-Op Fixed-Point SPIR-V & Nock Jet Suite]
+> **[ADDED]** With inference proven, the obvious question was: can you actually *train* a transformer in pure fixed-point without gradients underflowing or accuracy falling apart? In Q16.16, 1 ULP is `1 / 65,536` (`~1.5e-5`), so small learning-rate updates would round to zero if you tried to update Q16.16 weights directly. The fix is the same trick mixed-precision training uses, just done in pure integers: keep `Q32.32` (`int64`) master weights in `Q32AdamW` (using exact integer bias correction and a vectorized 32-iteration binary restoring integer square root — zero floating-point ops in the update rule), scale cross-entropy `d_logits` by a power-of-2 shift (`2^4 = 16×`) during the backward pass so dividing by sequence length doesn't underflow Q16.16, unscale exactly back into Q32.32 before the optimizer step, and sync the updated master weights back to active Q16.16 weights. To test it end-to-end, I trained a 2-layer GQA language model (82,624 parameters, `d_model=64`, `heads=4/2`, `d_ff=128`, `seq_len=64`, `half_split` RoPE) from scratch on TinyShakespeare (`train_small_lm.py`, 300 steps, `lr=3e-3`) alongside an identical `Float64` reference (`Float64GQATrainer + Float64AdamW`) from the exact same initial weights and batch stream. Every checked training step had 100% CPU ↔ Apple A18 Pro GPU SHA-256 parity on gradients, Q32.32 master weights, active Q16.16 weights, and loss, with 0 overflow or near-saturation events (`max|g| = 6.26`, `max|w| = 1.89`), final trained weights hash `f18a5634798a...`, and 100% CPU == GPU parity when generating 80 characters from the trained model (`logits=1527bfdf98c2...`). Most importantly, deterministic Q16.16 tracked Float64 validation perplexity within ~1% the entire way down (`11.621` vs. `11.766` at step 300):
+>
+> | Step | Nock/Q16.16 Val PPL | Float64 Val PPL | Ratio (Q16 / f64) | Trained Weights SHA-256 |
+> |---:|---:|---:|---:|---|
+> | 0 | `132.112` | `132.112` | `1.00000` | `335828b782a5...` |
+> | 50 | `16.836` | `16.854` | `0.99894` | `19bbbea5bdd3...` |
+> | 100 | `14.043` | `14.060` | `0.99880` | `14ecc70d3751...` |
+> | 150 | `13.534` | `13.552` | `0.99867` | `9e4de6a1429b...` |
+> | 200 | `12.561` | `12.653` | `0.99272` | `14c4f581e445...` |
+> | 250 | `11.795` | `11.790` | `1.00037` | `0fde6c55355f...` |
+> | **300** | **`11.621`** | **`11.766`** | **`0.98771`** | `f18a5634798a...` |
 
-* **Key Facts:**
-  * All 8 forward transformer operators are implemented in pure-integer **SPIR-V 1.3** (`OpCapability Shader` only — zero floating-point ops, zero `Int64` capability dependency) and validated with `spirv-val --target-env vulkan1.2`.
-  * Unified Q16.16 (`<i4`, `Q_ONE = 65536 = 1 << 16`) contract across Python spec, CPU jet, and Vulkan GPU with explicit multi-word integer intermediates (`OpSMulExtended`, `OpUMulExtended`, `OpIAddCarry`, `OpISubBorrow`) and round-half-up shifts (`+ 0x8000 >> 16`).
-  * Operators & distinct 4-byte Nock opcode 11 tags:
-    * `MATM` (`matmul` + specialized `64×1` M=1 GEMV pipeline for autoregressive decode)
-    * `RMSN` (`rmsnorm` with `eps_q32 >= 1` guard and integer `isqrt` + optional affine `gamma`)
-    * `SOFT` (`softmax` via range reduction + embedded exp2 LUT + linear interpolation)
-    * `ROPE` (`rope` using Q7.24 cos/sin tables, supporting both `adjacent` and HuggingFace `half_split` / `rotate_half` layouts with configurable `rope_theta`)
-    * `SILU` (`silu` via fixed-point sigmoid LUT/interpolation), `GELU` (`gelu` via fixed-point tanh/CDF approximation)
-    * `ADDQ` (residual `add`), `MULQ` (element-wise `mul` with Q32.32 -> Q16.16 round-half-up)
-* **Files to Reference:** `emit_q16_*_spv.py`, `q16_*.spv`, `nock_*_jet.py`, `verify_*.py`, `measure_loss.py`, `loss_report.json`.
-
-### [DRAFT IN YOUR OWN WORDS: Scaling the Nock Arena & Vulkan Runtime]
-
-* **Key Facts:**
-  * **Vectorized `NockArena` limb packing (`atom_from_i32_array` / `atom_to_i32_array`):** Copies `<i4` tensors directly into/out of flat `np.uint64` limbs without constructing Python big ints or bit-shift loops, preserving 100% canonical Nock atom semantics (little-endian, trailing-zero stripping, direct-atom threshold). Speedup: **3,552×** faster on an `896 × 4864` weight matrix (`0.72 ms` pack, `1.31 ms` unpack).
-  * **Persistent weight arena (`checkpoint()` / `restore()`):** Model weights and trig tables are packed into `NockArena` once at runtime init; ephemeral per-token activations are reclaimed after every step via `arena.restore(weight_checkpoint)`, keeping memory bounded.
-  * **Persistent GPU weight buffer cache & dispatch reuse:** `VulkanMatmulContext` caches immutable weight SSBOs keyed by Nock arena `b_ref < weight_checkpoint` (`1,884.3 MB` resident, 100% cache hit rate during decode — `2,535 hits / 169 misses` on 16-token generation), skips re-unpacking and re-uploading weights, reuses pre-allocated `VkCommandBuffer` and `VkDescriptorSet` across all 8 Vulkan runners, uses zero-copy `memoryview` transfers, and auto-dispatches the `64×1` M=1 GEMV shader on decode.
-  * **Why Nock stays in the loop:** Every operator call still passes through Nock opcode 11 against canonical arena refs, keeping Nock as the exact deterministic contract while GPU execution approaches native throughput.
-* **Files to Reference:** `nock_matmul_jet.py`, `verify_arena_packing.py`, `vk_matmul_runner.py`, `vk_*_runner.py`, `decoder_gqa_kv.py`.
-
-### [DRAFT IN YOUR OWN WORDS: Real-Model Deterministic Inference (`Qwen2.5-0.5B-Instruct`)]
-
-* **Hardware Tested:** Apple A18 Pro (CPU + Vulkan GPU 0 via MoltenVK on macOS arm64, 8 GB unified memory; peak process RSS `3,946.5 MB` / ~3.85 GB during `--device both`).
-* **Model Specs (`Qwen/Qwen2.5-0.5B-Instruct`):** 24 layers, `494,032,768` params (`1.84 GiB` / `~2.0 GB` in Q16.16 `<i4`), GQA `14` query / `2` KV heads, `head_dim=64`, `d_model=896`, `d_ff=4864`, `vocab=151,936`, Q/K/V biases, `rope_theta=1e6`, `half_split` RoPE, `rms_norm_eps=1e-6` (`eps_q32=4295`), tied embeddings, loaded directly from BF16 `safetensors` in `7.49 s` with **0 clamped weights** (`max |w| = 214.0`).
-* **Verified Prompt 1 (Raw Completion, 16 new tokens):**
-  * Prompt (5 toks): `"The capital of France is"`
-  * Output: `" Paris. It is the largest city in Europe and the third largest city in the"`
-  * First / last logits SHA-256: `dae7860b2815...` (step 0) / `adc0c1b60027...` (step 15)
-  * **CPU ↔ GPU Parity:** **100% exact SHA-256 parity** across all 16 steps (`432` layer hashes, `16` KV cache hashes, `16` logits hashes, `16` tokens).
-  * **Q16.16 Dynamic Range:** Peak at `layer_17` = `1580.0111` (`103,547,607 / 2,147,483,647` = **4.82%** of `INT32_MAX`, **20.74×** headroom), **0** near-saturation elements, **0** wraps/clamps.
-  * **Latency:** Decode GPU **`966.2 ms/tok`** avg (`962.6 ms` median, `754.6 ms` min) vs CPU `3,435.8 ms/tok` avg (**3.56× GPU speedup**).
-* **Verified Prompt 2 (`--chat`, up to 16 new tokens, stopped cleanly on EOS `<|im_end|>`):**
-  * Prompt (21 toks): `"What is 2 + 2? Answer in one sentence."`
-  * Output: `"2 + 2 equals 4."` (9 tokens including EOS `151645`)
-  * First / last logits SHA-256: `0a2f5dbd8190...` (step 0) / `798a78a2336c...` (step 8)
-  * **CPU ↔ GPU Parity:** **100% exact SHA-256 parity** across all 9 steps (`243` layer hashes, `9` KV cache hashes, `9` logits hashes, `9` tokens).
-  * **Q16.16 Dynamic Range:** Peak at `layer_17` = `1426.4606` (**4.35%** of `INT32_MAX`, **22.97×** headroom), **0** near-saturation elements, **0** wraps/clamps.
-  * **Latency:** Prefill (21 toks) GPU **`26,827.6 ms`** vs CPU `54,663.4 ms` (**2.04× GPU speedup**); Decode GPU **`1,042.1 ms/tok`** avg (`691.7 ms` min) vs CPU `3,219.5 ms/tok` avg (**3.09× GPU speedup**).
-* **Files to Reference:** `hf_qwen_loader.py`, `run_qwen_q16.py`, `qwen_eval_report.json`.
-
-### [DRAFT IN YOUR OWN WORDS: Architecture Generalization & Next Steps]
-
-* **Key Facts:**
-  * The same `DecoderConfig` + `hf_qwen_loader.py` stack directly generalizes to larger **Qwen2.5** checkpoints (`1.5B`–`72B`), **Llama 3 / Mistral / SmolLM2** (optional Q/K/V biases and optional untied `lm_head.weight` are already handled), and **Qwen3 dense** models (by adding optional per-head QK-Norm via the existing `rmsnorm` jet).
-  * **Next Steps / Future Work:**
-    * Cross-vendor multi-GPU parity runs comparing SHA-256 hashes of `Qwen/Qwen2.5-0.5B-Instruct` across Apple Silicon, NVIDIA, AMD, and Intel Vulkan GPUs.
-    * Shared-memory tiled SPIR-V matmul for faster long-context prefill (`M > 1`) and single-device/command-buffer batching across ops.
-    * Compact `int8`/`int4` weight storage with deterministic in-shader dequantization to Q16.16 to fit 7B+ models on consumer unified memory.
-    * Distributed verifiable inference and training across heterogeneous GPU clusters.
+Now, where do we go from here? ~~[REMOVED: There’s still operations like softmax, layer/RMS norm, etc. that need to be jetted so that multi-billion parameter models can actually be ran. I have basic speed benchmarks in the repo (in Python though, not exactly optimized), but there’s no way to really tell what the tradeoffs in speed are for this determinism until you’ve optimized and ran a larger model.]~~ **[ADDED]** The same config and loader already generalize to larger Qwen2.5 models (1.5B–72B), Llama 3 / Mistral / SmolLM2 (since optional Q/K/V biases and untied `lm_head` weights are handled out of the box), and Qwen3 dense models once optional per-head QK-Norm is wired through the existing `rmsnorm` jet. Next up on the engineering side: verifying the exact same `Qwen2.5-0.5B` SHA-256 hashes across NVIDIA, AMD, Intel, and Apple Vulkan GPUs side by side, adding shared-memory tiled SPIR-V matmul and command batching for faster prefill, and storing weights in `int8`/`int4` with deterministic in-shader dequantization to Q16.16 so 7B+ models fit easily on consumer unified memory. There’s distributed systems work that needs to be done to allow for cross-vendor centralized and decentralized compute, both training and inference. But the pieces are there, and I believe this is the MVP of proving these larger initiatives are possible.
 
 And here’s what I’ll end with, my hypothesis supported by actual code: this framework allows for cross-vendor, decentralized GPU compute that’s verifiable, reproducible, and deterministic. I believe the applications for this are huge. I welcome feedback and encourage building. See you out there.
 
@@ -119,10 +78,21 @@ You can reach me at [nocklayer@pm.me](mailto:nocklayer@pm.me)
 * `run_qwen_q16.py` — End-to-end CLI runner for deterministic real-model inference, per-layer Q16.16 dynamic range telemetry, and `--device both` CPU ↔ GPU SHA-256 parity verification.
 * `qwen_eval_report.json` — Verified 2-prompt evaluation report on `Qwen/Qwen2.5-0.5B-Instruct` (CPU vs. Apple A18 Pro GPU).
 
+### Backward SPIR-V Emitters, Runners & Jets (Training)
+* `emit_q16_silu_bwd_spv.py` (`q16_silu_bwd.spv`), `vk_silu_bwd_runner.py`, `nock_silu_bwd_jet.py` — SiLU backward (`SLBW`) reusing the exact forward sigmoid LUT/interpolation contract.
+* `emit_q16_softmax_bwd_spv.py` (`q16_softmax_bwd.spv`), `vk_softmax_bwd_runner.py`, `nock_softmax_bwd_jet.py` — Row-wise softmax backward (`SMBW`) with Q32.32 `p · dy` accumulation.
+* `emit_q16_rmsnorm_bwd_spv.py` (`q16_rmsnorm_bwd_dx.spv`, `q16_rmsnorm_bwd_dgamma.spv`), `vk_rmsnorm_bwd_runner.py`, `nock_rmsnorm_bwd_jet.py` — Two-pass single-command-buffer RMSNorm backward (`RMBW`) computing both `dx` and `dgamma` with the exact forward 96-bit `sum_sq` + restoring `isqrt`.
+
+### Training & Fixed-Point Optimizer
+* `train_gqa_block.py` — Multi-layer GQA training forward-with-activations, full backward pass routed through all 11 Q16.16 Nock/Vulkan jets, integer cross-entropy `d_logits` with power-of-2 gradient scaling, `Q16GQATrainRuntime` (with `sync_weights()`), and `Float64GQATrainer`.
+* `q32_optimizer.py` — Pure-integer `Q32AdamW` (`int64` Q32.32 master weights, vectorized binary restoring `isqrt`, decoupled weight decay), `Q32SGDMomentum`, and `Float64AdamW`.
+* `train_small_lm.py` (`train_perplexity_report.json`) — End-to-end TinyShakespeare GQA language model training comparing Nock/Q16.16 vs. Float64 validation perplexity, CPU ↔ GPU training parity, and post-training greedy inference parity.
+
 ### Verification & Benchmarks
 * `verify_cross_gpu.py` — Cross-device SHA-256 parity tests for Q16.16 matmul (including round-half-up ties and `INT32_MIN/MAX` extremes).
 * `verify_arena_packing.py` — Bit-for-bit equivalence and throughput benchmark for vectorized `NockArena` limb packing vs. Python-int packing.
-* `verify_rmsnorm.py`, `verify_softmax.py`, `verify_rope.py`, `verify_silu.py`, `verify_gelu.py`, `verify_add.py`, `verify_mul.py` — Per-operator CPU ↔ GPU SHA-256 parity, edge-case, and float64 accuracy suites.
+* `verify_rmsnorm.py`, `verify_softmax.py`, `verify_rope.py`, `verify_silu.py`, `verify_gelu.py`, `verify_add.py`, `verify_mul.py` — Per-operator forward CPU ↔ GPU SHA-256 parity, edge-case, and float64 accuracy suites.
+* `verify_bwd_kernels.py`, `verify_gqa_bwd.py`, `verify_train_steps.py` — Training verification suites: all 3 backward kernels vs. analytical/finite-diff references, full multi-layer GQA backward gradient parity (`cos = 1.000000`), and 10-step `Q32AdamW` CPU ↔ GPU + Float64 parity.
 * `measure_loss.py` (`loss_report.json`) — Numerical error evaluation (MSE, MAE, MaxAbs, MaxULP, KL divergence, overflow counts) vs. float64 across individual and chained ops.
 * `bench_matmul.py` — Matmul throughput benchmark across CPU and detected Vulkan GPUs.
 
@@ -227,4 +197,16 @@ macOS requires a Vulkan-over-Metal driver (**MoltenVK** via Homebrew, or **Kosmi
 
    # Chat-templated prompt (GPU only):
    uv run python run_qwen_q16.py --chat --prompt "What is 2 + 2? Answer in one sentence." --max-new-tokens 16 --device gpu
+   ```
+
+5. **Backward kernels, full GQA backward pass, and 10-step `Q32AdamW` training parity:**
+   ```bash
+   uv run python verify_bwd_kernels.py
+   uv run python verify_gqa_bwd.py --qkv-bias --tie-word-embeddings
+   uv run python verify_train_steps.py
+   ```
+
+6. **Train a small GQA LM from scratch on TinyShakespeare (Nock/Q16.16 vs. Float64 perplexity):**
+   ```bash
+   uv run python train_small_lm.py
    ```
