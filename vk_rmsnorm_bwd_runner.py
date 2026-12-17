@@ -86,56 +86,47 @@ class VulkanRmsNormBwdContext:
             )
             for i in range(5)
         ]
-        self.dx_dsl = vk.vkCreateDescriptorSetLayout(
-            self.device,
-            vk.VkDescriptorSetLayoutCreateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-                bindingCount=len(dx_bindings),
-                pBindings=dx_bindings,
-            ),
-            None,
+        dx_dsl_info = vk.VkDescriptorSetLayoutCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            bindingCount=len(dx_bindings),
+            pBindings=dx_bindings,
         )
-        self.dx_pipe_layout = vk.vkCreatePipelineLayout(
-            self.device,
-            vk.VkPipelineLayoutCreateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-                setLayoutCount=1,
-                pSetLayouts=[self.dx_dsl],
-                pushConstantRangeCount=1,
-                pPushConstantRanges=[
-                    vk.VkPushConstantRange(
-                        stageFlags=vk.VK_SHADER_STAGE_COMPUTE_BIT, offset=0, size=12
-                    )
-                ],
-            ),
-            None,
+        self.dx_dsl = vk.vkCreateDescriptorSetLayout(self.device, dx_dsl_info, None)
+
+        dx_push_range = vk.VkPushConstantRange(
+            stageFlags=vk.VK_SHADER_STAGE_COMPUTE_BIT,
+            offset=0,
+            size=12,
         )
-        self.dx_shader_mod = vk.vkCreateShaderModule(
-            self.device,
-            vk.VkShaderModuleCreateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                codeSize=len(dx_spv_bytes),
-                pCode=dx_spv_bytes,
-            ),
-            None,
+        dx_pl_info = vk.VkPipelineLayoutCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            setLayoutCount=1,
+            pSetLayouts=[self.dx_dsl],
+            pushConstantRangeCount=1,
+            pPushConstantRanges=[dx_push_range],
+        )
+        self.dx_pipe_layout = vk.vkCreatePipelineLayout(self.device, dx_pl_info, None)
+
+        dx_sm_info = vk.VkShaderModuleCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            codeSize=len(dx_spv_bytes),
+            pCode=dx_spv_bytes,
+        )
+        self.dx_shader_mod = vk.vkCreateShaderModule(self.device, dx_sm_info, None)
+
+        dx_stage_info = vk.VkPipelineShaderStageCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            stage=vk.VK_SHADER_STAGE_COMPUTE_BIT,
+            module=self.dx_shader_mod,
+            pName="main",
+        )
+        dx_cp_info = vk.VkComputePipelineCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            stage=dx_stage_info,
+            layout=self.dx_pipe_layout,
         )
         self.dx_pipeline = vk.vkCreateComputePipelines(
-            self.device,
-            vk.VK_NULL_HANDLE,
-            1,
-            [
-                vk.VkComputePipelineCreateInfo(
-                    sType=vk.VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-                    stage=vk.VkPipelineShaderStageCreateInfo(
-                        sType=vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                        stage=vk.VK_SHADER_STAGE_COMPUTE_BIT,
-                        module=self.dx_shader_mod,
-                        pName="main",
-                    ),
-                    layout=self.dx_pipe_layout,
-                )
-            ],
-            None,
+            self.device, vk.VK_NULL_HANDLE, 1, [dx_cp_info], None
         )[0]
 
         # --- Pass 2 (dgamma): 3 SSBO bindings, 8-byte push constants [m, n] ---
@@ -148,104 +139,86 @@ class VulkanRmsNormBwdContext:
             )
             for i in range(3)
         ]
-        self.dg_dsl = vk.vkCreateDescriptorSetLayout(
-            self.device,
-            vk.VkDescriptorSetLayoutCreateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-                bindingCount=len(dg_bindings),
-                pBindings=dg_bindings,
-            ),
-            None,
+        dg_dsl_info = vk.VkDescriptorSetLayoutCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            bindingCount=len(dg_bindings),
+            pBindings=dg_bindings,
         )
-        self.dg_pipe_layout = vk.vkCreatePipelineLayout(
-            self.device,
-            vk.VkPipelineLayoutCreateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-                setLayoutCount=1,
-                pSetLayouts=[self.dg_dsl],
-                pushConstantRangeCount=1,
-                pPushConstantRanges=[
-                    vk.VkPushConstantRange(
-                        stageFlags=vk.VK_SHADER_STAGE_COMPUTE_BIT, offset=0, size=8
-                    )
-                ],
-            ),
-            None,
+        self.dg_dsl = vk.vkCreateDescriptorSetLayout(self.device, dg_dsl_info, None)
+
+        dg_push_range = vk.VkPushConstantRange(
+            stageFlags=vk.VK_SHADER_STAGE_COMPUTE_BIT,
+            offset=0,
+            size=8,
         )
-        self.dg_shader_mod = vk.vkCreateShaderModule(
-            self.device,
-            vk.VkShaderModuleCreateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                codeSize=len(dg_spv_bytes),
-                pCode=dg_spv_bytes,
-            ),
-            None,
+        dg_pl_info = vk.VkPipelineLayoutCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            setLayoutCount=1,
+            pSetLayouts=[self.dg_dsl],
+            pushConstantRangeCount=1,
+            pPushConstantRanges=[dg_push_range],
+        )
+        self.dg_pipe_layout = vk.vkCreatePipelineLayout(self.device, dg_pl_info, None)
+
+        dg_sm_info = vk.VkShaderModuleCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            codeSize=len(dg_spv_bytes),
+            pCode=dg_spv_bytes,
+        )
+        self.dg_shader_mod = vk.vkCreateShaderModule(self.device, dg_sm_info, None)
+
+        dg_stage_info = vk.VkPipelineShaderStageCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            stage=vk.VK_SHADER_STAGE_COMPUTE_BIT,
+            module=self.dg_shader_mod,
+            pName="main",
+        )
+        dg_cp_info = vk.VkComputePipelineCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            stage=dg_stage_info,
+            layout=self.dg_pipe_layout,
         )
         self.dg_pipeline = vk.vkCreateComputePipelines(
-            self.device,
-            vk.VK_NULL_HANDLE,
-            1,
-            [
-                vk.VkComputePipelineCreateInfo(
-                    sType=vk.VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-                    stage=vk.VkPipelineShaderStageCreateInfo(
-                        sType=vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                        stage=vk.VK_SHADER_STAGE_COMPUTE_BIT,
-                        module=self.dg_shader_mod,
-                        pName="main",
-                    ),
-                    layout=self.dg_pipe_layout,
-                )
-            ],
-            None,
+            self.device, vk.VK_NULL_HANDLE, 1, [dg_cp_info], None
         )[0]
 
         # Pre-allocate descriptor pool + 2 descriptor sets + command buffer
-        self.desc_pool = vk.vkCreateDescriptorPool(
-            self.device,
-            vk.VkDescriptorPoolCreateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                maxSets=2,
-                poolSizeCount=1,
-                pPoolSizes=[
-                    vk.VkDescriptorPoolSize(
-                        type=vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                        descriptorCount=8,
-                    )
-                ],
-            ),
-            None,
+        pool_size = vk.VkDescriptorPoolSize(
+            type=vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            descriptorCount=8,
         )
-        desc_sets = vk.vkAllocateDescriptorSets(
-            self.device,
-            vk.VkDescriptorSetAllocateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-                descriptorPool=self.desc_pool,
-                descriptorSetCount=2,
-                pSetLayouts=[self.dx_dsl, self.dg_dsl],
-            ),
+        dp_info = vk.VkDescriptorPoolCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            maxSets=2,
+            poolSizeCount=1,
+            pPoolSizes=[pool_size],
         )
+        self.desc_pool = vk.vkCreateDescriptorPool(self.device, dp_info, None)
+
+        ds_alloc_info = vk.VkDescriptorSetAllocateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            descriptorPool=self.desc_pool,
+            descriptorSetCount=2,
+            pSetLayouts=[self.dx_dsl, self.dg_dsl],
+        )
+        desc_sets = vk.vkAllocateDescriptorSets(self.device, ds_alloc_info)
         self.dx_desc_set = desc_sets[0]
         self.dg_desc_set = desc_sets[1]
 
-        self.cmd_pool = vk.vkCreateCommandPool(
-            self.device,
-            vk.VkCommandPoolCreateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-                flags=vk.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-                queueFamilyIndex=self.q_family,
-            ),
-            None,
+        cp_pool_info = vk.VkCommandPoolCreateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            flags=vk.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+            queueFamilyIndex=self.q_family,
         )
-        self.cmd_buf = vk.vkAllocateCommandBuffers(
-            self.device,
-            vk.VkCommandBufferAllocateInfo(
-                sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-                commandPool=self.cmd_pool,
-                level=vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-                commandBufferCount=1,
-            ),
-        )[0]
+        self.cmd_pool = vk.vkCreateCommandPool(self.device, cp_pool_info, None)
+
+        cb_alloc_info = vk.VkCommandBufferAllocateInfo(
+            sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            commandPool=self.cmd_pool,
+            level=vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            commandBufferCount=1,
+        )
+        self.cmd_buf = vk.vkAllocateCommandBuffers(self.device, cb_alloc_info)[0]
 
         self._cmd_begin_info = vk.VkCommandBufferBeginInfo(
             sType=vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
