@@ -41,6 +41,16 @@ class DecoderConfig:
     def kv_dim(self) -> int:
         return self.n_kv_heads * self.head_dim
 
+    @property
+    def inv_sqrt_head_dim_q16(self) -> int:
+        """Exact pure-integer Q16.16 round(65536 / sqrt(head_dim)) with zero float ops."""
+        q_one = 1 << 16
+        target_sq = q_one * q_one
+        k = math.isqrt(target_sq // self.head_dim)
+        if (2 * k + 1) * (2 * k + 1) * self.head_dim <= 4 * target_sq:
+            k += 1
+        return k
+
     def validate(self) -> None:
         if self.num_layers <= 0:
             raise ValueError(f"num_layers must be positive, got {self.num_layers}")

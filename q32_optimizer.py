@@ -164,14 +164,18 @@ class Q32AdamW:
             m = m + ((b1_rem * (g_q32 - m) + b_half_i64) >> np.int64(B_SHIFT))
 
             # 3. Second moment v (Q24.40 uint64): v = beta2 * v + (1 - beta2) * g^2
+            # Split-multiply avoids Q0.64 uint64 wrap when (1 - beta2) * g^2 >= 1.0 (e.g. beta2=0.95).
             abs_g = np.where(g_q32 < 0, -g_q32, g_q32).astype(np.uint64)
             g_q20 = (abs_g + np.uint64(1 << 11)) >> np.uint64(12)
             g_sq_q40 = g_q20 * g_q20
-            v = (
-                v
-                - ((b2_rem * v + b_half_u64) >> np.uint64(B_SHIFT))
-                + ((b2_rem * g_sq_q40 + b_half_u64) >> np.uint64(B_SHIFT))
+            b_mask = np.uint64(B_ONE - 1)
+            b_sh = np.uint64(B_SHIFT)
+            v_decay = ((v >> b_sh) * b2_rem) + ((((v & b_mask) * b2_rem) + b_half_u64) >> b_sh)
+            g_term = (
+                ((g_sq_q40 >> b_sh) * b2_rem)
+                + ((((g_sq_q40 & b_mask) * b2_rem) + b_half_u64) >> b_sh)
             )
+            v = v - v_decay + g_term
 
             # 4. Exact integer sqrt(v_hat) in Q28 via 32-iter binary restoring isqrt
             sqrt_v_q20 = _vec_isqrt_u64(v)

@@ -247,7 +247,7 @@ def forward_gqa_layer_train_q16(
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Training-mode pre-norm GQA layer forward (pos_offset=0, full causal mask), caching activations."""
     seq_len = int(hidden.shape[0])
-    inv_sqrt_q16 = int(round((1.0 / math.sqrt(cfg.head_dim)) * Q_ONE))
+    inv_sqrt_q16 = cfg.inv_sqrt_head_dim_q16
     refs = lw_refs or {}
 
     hidden_in = np.ascontiguousarray(hidden, dtype="<i4")
@@ -362,7 +362,7 @@ def backward_gqa_layer_q16(
 
     refs = lw_refs or {}
     seq_len = int(d_hidden_out.shape[0])
-    inv_sqrt_q16 = int(round((1.0 / math.sqrt(cfg.head_dim)) * Q_ONE))
+    inv_sqrt_q16 = cfg.inv_sqrt_head_dim_q16
     d_hidden_out_c = np.ascontiguousarray(d_hidden_out, dtype="<i4")
 
     # --- MLP backward ---

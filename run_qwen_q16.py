@@ -246,6 +246,10 @@ def main() -> None:
         else:
             targets = [("CPU", None)]
     elif args.device == "both":
+        if not gpus:
+            raise RuntimeError(
+                "--device both requested for CPU <-> GPU parity, but no Vulkan GPUs were detected"
+            )
         targets = [("CPU", None)] + [
             (f"GPU {int(g['index'])} ({g['name']})", int(g["index"])) for g in gpus
         ]

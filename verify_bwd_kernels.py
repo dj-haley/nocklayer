@@ -231,6 +231,7 @@ def main() -> None:
     targets: list[tuple[str, int | None]] = [("CPU", None)] + [
         (f"GPU {int(g['index'])} ({g['name']})", int(g["index"])) for g in gpus
     ]
+    parity_tag = "CPU=GPU OK" if gpus else "CPU only (no Vulkan GPUs detected)"
 
     silu_jets = [
         (name, make_silu_bwd_jet(device_idx=idx, spv_words=silu_spv))
@@ -273,7 +274,7 @@ def main() -> None:
                     raise AssertionError(f"silu_bwd parity failed on {shape} {sname}: {hashes}")
                 st = error_stats(outs["CPU"], ref)
                 print(
-                    f"  shape={str(shape):<10} scale={sname:<10} | CPU=GPU OK ({hashes['CPU'][:10]}...) | "
+                    f"  shape={str(shape):<10} scale={sname:<10} | {parity_tag} ({hashes['CPU'][:10]}...) | "
                     f"MSE={st['mse']:.2e} MAE={st['mae']:.2e} MaxAbs={st['max_abs']:.2e} "
                     f"MaxULP={st['max_ulp']:6.2f} Wrap={st['wrap']} NearSat={st['near_sat']}"
                 )
@@ -292,7 +293,7 @@ def main() -> None:
             outs = {name: run_silu_bwd_jet(jet, xa, dya) for name, jet in silu_jets}
             hashes = {name: sha256_i32(arr) for name, arr in outs.items()}
             assert len(set(hashes.values())) == 1, f"silu_bwd edge {label} failed: {hashes}"
-        print("  Edge cases (empty, non-contiguous, INT32 extremes): CPU=GPU OK")
+        print(f"  Edge cases (empty, non-contiguous, INT32 extremes): {parity_tag}")
 
         # ---------------------------------------------------------------------
         # 2. Softmax Backward
@@ -311,7 +312,7 @@ def main() -> None:
                     raise AssertionError(f"softmax_bwd parity failed on {shape} {sname}: {hashes}")
                 st = error_stats(outs["CPU"], ref)
                 print(
-                    f"  shape={str(shape):<10} scale={sname:<10} | CPU=GPU OK ({hashes['CPU'][:10]}...) | "
+                    f"  shape={str(shape):<10} scale={sname:<10} | {parity_tag} ({hashes['CPU'][:10]}...) | "
                     f"MSE={st['mse']:.2e} MAE={st['mae']:.2e} MaxAbs={st['max_abs']:.2e} "
                     f"MaxULP={st['max_ulp']:6.2f} Wrap={st['wrap']} NearSat={st['near_sat']}"
                 )
@@ -323,7 +324,7 @@ def main() -> None:
             outs = {name: run_softmax_bwd_jet(jet, pa, dya) for name, jet in sm_jets}
             hashes = {name: sha256_i32(arr) for name, arr in outs.items()}
             assert len(set(hashes.values())) == 1, f"softmax_bwd edge {label} failed: {hashes}"
-        print("  Edge cases (empty, non-contiguous): CPU=GPU OK")
+        print(f"  Edge cases (empty, non-contiguous): {parity_tag}")
 
         # ---------------------------------------------------------------------
         # 3. RMSNorm Backward
@@ -354,7 +355,7 @@ def main() -> None:
                 st_dx = error_stats(outs["CPU"][0], ref_dx)
                 st_dg = error_stats(outs["CPU"][1], ref_dg)
                 print(
-                    f"  shape={str(shape):<10} scale={sname:<10} | CPU=GPU OK "
+                    f"  shape={str(shape):<10} scale={sname:<10} | {parity_tag} "
                     f"(dx={dx_hashes['CPU'][:8]}.., dg={dg_hashes['CPU'][:8]}..)\n"
                     f"    dx    : MSE={st_dx['mse']:.2e} MAE={st_dx['mae']:.2e} "
                     f"MaxAbs={st_dx['max_abs']:.2e} MaxULP={st_dx['max_ulp']:6.2f} "
@@ -376,9 +377,12 @@ def main() -> None:
             dg_h = {name: sha256_i32(pair[1]) for name, pair in outs.items()}
             assert len(set(dx_h.values())) == 1, f"rmsnorm_bwd dx edge {label} failed: {dx_h}"
             assert len(set(dg_h.values())) == 1, f"rmsnorm_bwd dg edge {label} failed: {dg_h}"
-        print("  Edge cases (empty, gamma=None, zero_row, non-contiguous): CPU=GPU OK")
+        print(f"  Edge cases (empty, gamma=None, zero_row, non-contiguous): {parity_tag}")
 
-        print("\nALL 3 BACKWARD KERNELS PASSED: 100% CPU <-> GPU SHA-256 BIT-FOR-BIT PARITY!")
+        if gpus:
+            print("\nALL 3 BACKWARD KERNELS PASSED: 100% CPU <-> GPU SHA-256 BIT-FOR-BIT PARITY!")
+        else:
+            print("\nALL 3 BACKWARD KERNELS RAN ON CPU ONLY (no Vulkan GPUs detected).")
     finally:
         for group in (silu_jets, sm_jets, rm_jets):
             for _, jet in group:

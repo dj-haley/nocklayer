@@ -177,19 +177,22 @@ def run_verification(
 
     # Assert 100% CPU <-> GPU SHA-256 bit-for-bit parity on logits and every parameter gradient
     cpu_hashes = results["CPU"]["hashes"]
-    for name, res in results.items():
-        if name == "CPU":
-            continue
-        for key, h_cpu in cpu_hashes.items():
-            h_oth = res["hashes"][key]
-            if h_cpu != h_oth:
-                raise AssertionError(
-                    f"CPU vs {name} divergence on '{key}': CPU={h_cpu} vs {name}={h_oth}"
-                )
-    print(
-        f"  CPU <-> GPU Parity         : 100% SHA-256 bit-for-bit match across logits + "
-        f"all {len(cpu_hashes) - 1} parameter gradients!"
-    )
+    if len(results) > 1:
+        for name, res in results.items():
+            if name == "CPU":
+                continue
+            for key, h_cpu in cpu_hashes.items():
+                h_oth = res["hashes"][key]
+                if h_cpu != h_oth:
+                    raise AssertionError(
+                        f"CPU vs {name} divergence on '{key}': CPU={h_cpu} vs {name}={h_oth}"
+                    )
+        print(
+            f"  CPU <-> GPU Parity         : 100% SHA-256 bit-for-bit match across logits + "
+            f"all {len(cpu_hashes) - 1} parameter gradients!"
+        )
+    else:
+        print("  CPU <-> GPU Parity         : CPU only (no Vulkan GPUs detected)")
 
     # Compare unscaled Q16.16 gradients against Float64GQATrainer
     f64_trainer = Float64GQATrainer(cfg, weights)

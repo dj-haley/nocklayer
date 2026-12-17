@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-16T18:56:00.331637+00:00",
+  "timestamp_utc": "2026-12-17T17:26:55.377368+00:00",
   "hardware": {
     "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
     "cpu": "Apple A18 Pro",
@@ -29,8 +29,8 @@
     "weight_decay": 0.01,
     "grad_scale_shift": 4,
     "seed": 2026,
-    "total_time_s": 110.03,
-    "ms_per_step": 366.8
+    "total_time_s": 51.24,
+    "ms_per_step": 170.8
   },
   "determinism": {
     "cpu_gpu_verified_steps": 5,

@@ -1,0 +1,18 @@
+[project]
+name = "nocklayer"
+version = "0.1.0"
+description = "Deterministic cross-vendor transformer training and inference via Nock-jetted fixed-point SPIR-V"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy",
+    "vulkan",
+    "cffi",
+]
+
+[project.optional-dependencies]
+hf = [
+    "safetensors",
+    "tokenizers",
+    "huggingface_hub",
+]

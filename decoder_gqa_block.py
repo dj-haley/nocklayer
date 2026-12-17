@@ -65,7 +65,7 @@ def forward_gqa_layer_q16(
 ) -> np.ndarray:
     """Single pre-norm GQA decoder layer routed through verified Q16.16 Nock/Vulkan jets."""
     q_len = int(hidden.shape[0])
-    inv_sqrt_q16 = int(round((1.0 / math.sqrt(cfg.head_dim)) * Q_ONE))
+    inv_sqrt_q16 = cfg.inv_sqrt_head_dim_q16
     refs = lw_refs or {}
 
     # --- Attention sub-block ---
